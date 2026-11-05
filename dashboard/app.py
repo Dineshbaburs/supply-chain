@@ -41,14 +41,13 @@ IBM_WHITE       = "#ffffff"
 
 PLOTLY_TEMPLATE = dict(
     layout=dict(
-        paper_bgcolor=IBM_GRAY_90,
-        plot_bgcolor=IBM_GRAY_90,
-        font=dict(family="IBM Plex Sans, Arial, sans-serif", color=IBM_GRAY_10, size=12),
-        title=dict(font=dict(color=IBM_WHITE, size=14, family="IBM Plex Sans, Arial, sans-serif")),
-        xaxis=dict(gridcolor=IBM_GRAY_80, linecolor=IBM_GRAY_70, tickcolor=IBM_GRAY_30, tickfont=dict(color=IBM_GRAY_30)),
-        yaxis=dict(gridcolor=IBM_GRAY_80, linecolor=IBM_GRAY_70, tickcolor=IBM_GRAY_30, tickfont=dict(color=IBM_GRAY_30)),
-        legend=dict(bgcolor=IBM_GRAY_80, bordercolor=IBM_GRAY_70, font=dict(color=IBM_GRAY_10)),
-        coloraxis=dict(colorbar=dict(tickfont=dict(color=IBM_GRAY_10), title=dict(font=dict(color=IBM_GRAY_10)))),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="IBM Plex Sans, Arial, sans-serif", size=12),
+        title=dict(font=dict(size=14, family="IBM Plex Sans, Arial, sans-serif")),
+        xaxis=dict(gridcolor="rgba(128,128,128,0.18)", linecolor="rgba(128,128,128,0.25)"),
+        yaxis=dict(gridcolor="rgba(128,128,128,0.18)", linecolor="rgba(128,128,128,0.25)"),
+        legend=dict(bgcolor="rgba(128,128,128,0.08)", bordercolor="rgba(128,128,128,0.2)"),
         margin=dict(t=48, b=24, l=16, r=16),
     )
 )
@@ -77,237 +76,151 @@ st.set_page_config(
 )
 
 #        IBM Carbon CSS                                                                                                                                                                                     
-st.markdown(f"""
+st.markdown("""
 <style>
   @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
-  html, body, [class*="css"] {{
+  html, body, [class*="css"] {
     font-family: 'IBM Plex Sans', Arial, sans-serif !important;
-    background-color: {IBM_DARK} !important;
-    color: {IBM_GRAY_10} !important;
-  }}
-  .stApp {{ background-color: {IBM_DARK} !important; }}
+  }
 
-  /* Top Header Bar (Enforces Dark Theme in Light Mode) */
-  header[data-testid="stHeader"] {{
-    background-color: {IBM_DARK} !important;
-    border-bottom: 1px solid {IBM_GRAY_80} !important;
-  }}
-  header[data-testid="stHeader"] * {{
-    color: {IBM_GRAY_10} !important;
+  /* Top Header Bar */
+  header[data-testid="stHeader"] {
     background-color: transparent !important;
-  }}
-  header[data-testid="stHeader"] button {{
-    color: {IBM_GRAY_30} !important;
-  }}
-  header[data-testid="stHeader"] button:hover {{
-    color: {IBM_WHITE} !important;
-  }}
+  }
 
-  /* Sidebar */
-  section[data-testid="stSidebar"] {{
-    background-color: {IBM_GRAY_90} !important;
-    border-right: 1px solid {IBM_GRAY_80};
-  }}
-  section[data-testid="stSidebar"] * {{ color: {IBM_GRAY_10} !important; }}
-  section[data-testid="stSidebar"] .stSelectbox label,
-  section[data-testid="stSidebar"] .stDateInput label {{ color: {IBM_GRAY_30} !important; font-size: 0.75rem !important; text-transform: uppercase; letter-spacing: 0.08em; }}
-  section[data-testid="stSidebar"] [data-baseweb="select"] div {{
-    background-color: {IBM_GRAY_80} !important;
-    border-color: {IBM_GRAY_70} !important;
-    color: {IBM_WHITE} !important;
-  }}
-
-  /* Sidebar Date Range Input (Light/Dark Mode Fix) */
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] {{
-    background-color: transparent !important;
-  }}
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] div[data-baseweb="input"] {{
-    background-color: {IBM_GRAY_80} !important;
-    border: 1px solid {IBM_GRAY_70} !important;
-    border-radius: 2px !important;
-  }}
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] div[data-baseweb="input"] * {{
-    background-color: transparent !important;
-  }}
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] input {{
-    background-color: transparent !important;
-    color: {IBM_WHITE} !important;
-    font-family: 'IBM Plex Mono', monospace !important;
-    font-size: 0.82rem !important;
-    border: none !important;
-  }}
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] svg {{
-    fill: {IBM_GRAY_30} !important;
-  }}
-
-  /* Calendar Popover / Dropdown (Light/Dark Mode Fix) */
-  div[data-baseweb="popover"],
-  div[data-baseweb="popover"] * {{
-    background-color: {IBM_GRAY_90} !important;
-    color: {IBM_GRAY_10} !important;
-    border-color: {IBM_GRAY_70} !important;
-  }}
-  div[data-baseweb="calendar"] {{
-    background-color: {IBM_GRAY_90} !important;
-  }}
-  div[data-baseweb="calendar"] button {{
-    color: {IBM_GRAY_10} !important;
-  }}
-  div[data-baseweb="calendar"] button[aria-selected="true"] {{
-    background-color: {IBM_BLUE} !important;
-    color: {IBM_WHITE} !important;
-  }}
-
-  /* IBM Header */
-  .ibm-header {{
-    background: linear-gradient(135deg, {IBM_BLUE_DARK} 0%, {IBM_BLUE} 60%, {IBM_CYAN} 100%);
+  /* IBM Header Banner (Adaptive Blue Gradient) */
+  .ibm-header {
+    background: linear-gradient(135deg, #0043ce 0%, #0f62fe 60%, #1192e8 100%);
     padding: 20px 28px 16px 28px;
     border-radius: 0;
-    margin: -1rem -1rem 0 -1rem;
+    margin: -1rem -1rem 1rem -1rem;
     display: flex; align-items: center; justify-content: space-between;
-    border-bottom: 3px solid {IBM_BLUE_LIGHT};
-  }}
-  .ibm-header-left {{ display: flex; align-items: center; gap: 18px; }}
-  .ibm-logo-box {{
-    background: {IBM_WHITE}; color: {IBM_BLUE_DARK};
+    border-bottom: 3px solid #4589ff;
+  }
+  .ibm-header-left { display: flex; align-items: center; gap: 18px; }
+  .ibm-logo-box {
+    background: #ffffff; color: #0043ce;
     font-size: 1.35rem; font-weight: 700; padding: 6px 14px;
     letter-spacing: -0.02em; border-radius: 2px;
     font-family: 'IBM Plex Sans', sans-serif;
-  }}
-  .ibm-header-title {{
-    color: {IBM_WHITE}; font-size: 1.25rem; font-weight: 600;
+  }
+  .ibm-header-title {
+    color: #ffffff; font-size: 1.25rem; font-weight: 600;
     letter-spacing: 0.01em; line-height: 1.2;
-  }}
-  .ibm-header-sub {{
+  }
+  .ibm-header-sub {
     color: rgba(255,255,255,0.75); font-size: 0.75rem; font-weight: 400;
     margin-top: 2px; letter-spacing: 0.04em; text-transform: uppercase;
-  }}
-  .ibm-header-right {{ color: rgba(255,255,255,0.8); font-size: 0.75rem; text-align: right; }}
-  .ibm-header-ts {{ font-family: 'IBM Plex Mono', monospace; font-size: 0.7rem; color: rgba(255,255,255,0.65); }}
+  }
+  .ibm-header-right { color: rgba(255,255,255,0.8); font-size: 0.75rem; text-align: right; }
+  .ibm-header-ts { font-family: 'IBM Plex Mono', monospace; font-size: 0.7rem; color: rgba(255,255,255,0.65); }
 
   /* Tabs */
-  [data-testid="stTabs"] [role="tablist"] {{
-    background-color: {IBM_GRAY_90} !important;
-    border-bottom: 1px solid {IBM_GRAY_80} !important;
+  [data-testid="stTabs"] [role="tablist"] {
+    border-bottom: 1px solid rgba(128,128,128,0.2) !important;
     gap: 0 !important; padding: 0 !important;
-  }}
-  [data-testid="stTabs"] [role="tab"] {{
-    color: {IBM_GRAY_30} !important;
-    background: transparent !important;
-    border: none !important; border-bottom: 3px solid transparent !important;
+  }
+  [data-testid="stTabs"] [role="tab"] {
     padding: 12px 20px !important; font-size: 0.82rem !important;
     font-weight: 500 !important; text-transform: uppercase !important;
     letter-spacing: 0.06em !important; border-radius: 0 !important;
     transition: all 0.2s !important;
-  }}
-  [data-testid="stTabs"] [role="tab"][aria-selected="true"] {{
-    color: {IBM_WHITE} !important;
-    border-bottom: 3px solid {IBM_BLUE} !important;
-    background-color: {IBM_GRAY_80} !important;
-  }}
-  [data-testid="stTabs"] [role="tab"]:hover {{
-    color: {IBM_WHITE} !important;
-    background-color: {IBM_GRAY_80} !important;
-  }}
+  }
+  [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+    border-bottom: 3px solid #0f62fe !important;
+    background-color: rgba(15,98,254,0.08) !important;
+  }
 
-  /* Metrics */
-  [data-testid="stMetric"] {{
-    background: {IBM_GRAY_90};
-    border: 1px solid {IBM_GRAY_80};
-    border-left: 3px solid {IBM_BLUE};
+  /* Metric Cards */
+  [data-testid="stMetric"] {
+    border-left: 3px solid #0f62fe !important;
     border-radius: 0;
     padding: 14px 16px !important;
-  }}
-  [data-testid="stMetricLabel"] {{ color: {IBM_GRAY_30} !important; font-size: 0.72rem !important; text-transform: uppercase !important; letter-spacing: 0.08em !important; }}
-  [data-testid="stMetricValue"] {{ color: {IBM_WHITE} !important; font-size: 1.7rem !important; font-weight: 600 !important; font-family: 'IBM Plex Mono', monospace !important; }}
-  [data-testid="stMetricDelta"] {{ font-size: 0.75rem !important; }}
+    background: rgba(128,128,128,0.06);
+    border: 1px solid rgba(128,128,128,0.15);
+  }
+  [data-testid="stMetricLabel"] { font-size: 0.72rem !important; text-transform: uppercase !important; letter-spacing: 0.08em !important; }
+  [data-testid="stMetricValue"] { font-size: 1.7rem !important; font-weight: 600 !important; font-family: 'IBM Plex Mono', monospace !important; }
 
   /* Section headers */
-  .ibm-section {{
-    font-size: 0.7rem; font-weight: 600; color: {IBM_GRAY_30};
+  .ibm-section {
+    font-size: 0.7rem; font-weight: 600;
     text-transform: uppercase; letter-spacing: 0.12em;
-    border-bottom: 1px solid {IBM_GRAY_80}; padding-bottom: 6px;
+    border-bottom: 1px solid rgba(128,128,128,0.25); padding-bottom: 6px;
     margin: 20px 0 12px 0;
-  }}
+  }
+
+  /* Cards */
+  .kpi-card {
+    background: rgba(128,128,128,0.06);
+    border: 1px solid rgba(128,128,128,0.15);
+    padding: 14px 16px; margin: 4px 0;
+  }
+  .insight-card {
+    background: rgba(128,128,128,0.06);
+    border: 1px solid rgba(128,128,128,0.15);
+    border-left: 4px solid #0f62fe;
+    padding: 14px; margin: 6px 0;
+  }
 
   /* Alert cards */
-  .alert-card {{
+  .alert-card {
     padding: 10px 14px; border-radius: 0;
     margin: 4px 0; font-size: 0.82rem;
     border-left: 4px solid;
     font-family: 'IBM Plex Sans', sans-serif;
-  }}
-  .alert-CRITICAL {{ background: rgba(218,30,40,0.12); border-color: {IBM_RED}; color: {IBM_GRAY_10}; }}
-  .alert-HIGH     {{ background: rgba(255,131,43,0.12); border-color: {IBM_ORANGE}; color: {IBM_GRAY_10}; }}
-  .alert-MEDIUM   {{ background: rgba(241,194,27,0.10); border-color: {IBM_YELLOW}; color: {IBM_GRAY_10}; }}
-  .alert-LOW      {{ background: rgba(36,161,72,0.10);  border-color: {IBM_GREEN};  color: {IBM_GRAY_10}; }}
+  }
+  .alert-CRITICAL { background: rgba(218,30,40,0.12); border-color: #da1e28; }
+  .alert-HIGH     { background: rgba(255,131,43,0.12); border-color: #ff832b; }
+  .alert-MEDIUM   { background: rgba(241,194,27,0.10); border-color: #f1c21b; }
+  .alert-LOW      { background: rgba(36,161,72,0.10);  border-color: #24a148; }
 
   /* Bottleneck cards */
-  .bottleneck-card {{
+  .bottleneck-card {
     background: rgba(218,30,40,0.08);
     border: 1px solid rgba(218,30,40,0.3);
-    border-left: 4px solid {IBM_RED};
+    border-left: 4px solid #da1e28;
     padding: 10px 14px; margin: 4px 0;
     font-size: 0.82rem;
-  }}
-
-  /* Insight cards */
-  .insight-card {{
-    background: {IBM_GRAY_90}; border: 1px solid {IBM_GRAY_80};
-    border-left: 4px solid {IBM_BLUE}; padding: 14px;
-    margin: 6px 0; border-radius: 0;
-  }}
+  }
 
   /* DataFrames */
-  [data-testid="stDataFrame"] {{ border: 1px solid {IBM_GRAY_80}; border-radius: 0; }}
-  .dvn-scroller {{ background: {IBM_GRAY_90} !important; }}
+  [data-testid="stDataFrame"] { border: 1px solid rgba(128,128,128,0.2); border-radius: 0; }
 
   /* Buttons */
-  .stButton > button {{
-    background: {IBM_BLUE} !important; color: {IBM_WHITE} !important;
-    border: 1px solid {IBM_BLUE_DARK} !important; border-radius: 0 !important;
+  .stButton > button {
+    background: #0f62fe !important; color: #ffffff !important;
+    border: 1px solid #0043ce !important; border-radius: 0 !important;
     font-family: 'IBM Plex Sans', sans-serif !important;
     font-size: 0.82rem !important; font-weight: 500 !important;
     text-transform: uppercase !important; letter-spacing: 0.04em !important;
     padding: 8px 20px !important;
-  }}
-  .stButton > button:hover {{ background: {IBM_BLUE_DARK} !important; }}
+  }
+  .stButton > button:hover { background: #0043ce !important; }
 
-  /* Download buttons */
-  .stDownloadButton > button {{
-    background: transparent !important; color: {IBM_BLUE_LIGHT} !important;
-    border: 1px solid {IBM_BLUE} !important; border-radius: 0 !important;
+  .stDownloadButton > button {
+    background: transparent !important; color: #0f62fe !important;
+    border: 1px solid #0f62fe !important; border-radius: 0 !important;
     font-size: 0.82rem !important; font-weight: 500 !important;
-  }}
-
-  /* Divider */
-  hr {{ border-color: {IBM_GRAY_80} !important; }}
+  }
 
   /* Expander */
-  [data-testid="stExpander"] {{
-    background: {IBM_GRAY_90} !important;
-    border: 1px solid {IBM_GRAY_80} !important;
+  [data-testid="stExpander"] {
+    background: rgba(128,128,128,0.06) !important;
+    border: 1px solid rgba(128,128,128,0.15) !important;
     border-radius: 0 !important;
-  }}
-  [data-testid="stExpander"] summary {{ color: {IBM_GRAY_10} !important; font-weight: 500 !important; }}
+  }
 
-  /* Caption */
-  .stCaption {{ color: {IBM_GRAY_60} !important; font-size: 0.72rem !important; font-family: 'IBM Plex Mono', monospace !important; }}
+  /* Divider */
+  hr { border-color: rgba(128,128,128,0.2) !important; }
 
-  /* Spinner */
-  .stSpinner > div {{ border-top-color: {IBM_BLUE} !important; }}
-
-  /* Success / warning / error */
-  [data-testid="stAlert"] {{ border-radius: 0 !important; }}
-
-  /* Footer tag */
-  .ibm-footer {{
+  .ibm-footer {
     margin-top: 40px; padding: 16px 0;
-    border-top: 1px solid {IBM_GRAY_80};
-    color: {IBM_GRAY_60}; font-size: 0.7rem;
-    text-align: center; letter-spacing: 0.04em;
-  }}
+    border-top: 1px solid rgba(128,128,128,0.2);
+    font-size: 0.7rem; text-align: center; letter-spacing: 0.04em;
+    opacity: 0.7;
+  }
 </style>
 """, unsafe_allow_html=True)
 
@@ -347,9 +260,9 @@ if not ensure_db():
 #        Sidebar                                                                                                                                                                                                          
 with st.sidebar:
     st.markdown(f"""
-    <div style="padding:12px 0 16px 0; border-bottom:1px solid {IBM_GRAY_80}; margin-bottom:16px;">
-      <div style="font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:4px;">Navigation &amp; Filters</div>
-      <div style="font-size:0.85rem;color:{IBM_GRAY_10};font-weight:500;">Control Panel</div>
+    <div style="padding:12px 0 16px 0; border-bottom:1px solid rgba(128,128,128,0.2); margin-bottom:16px;">
+      <div style="font-size:0.65rem;opacity:0.7;text-transform:uppercase;letter-spacing:0.1em;margin-bottom:4px;">Navigation &amp; Filters</div>
+      <div style="font-size:0.85rem;font-weight:600;">Control Panel</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -386,7 +299,7 @@ with st.sidebar:
     sel_sup_lbl = st.selectbox("Supplier", sl, label_visibility="collapsed")
     sel_sup = None if sel_sup_lbl == "All" else sel_sup_lbl.split(" | ")[0]
 
-    st.markdown(f"<hr style='border-color:{IBM_GRAY_80};margin:16px 0;'>", unsafe_allow_html=True)
+    st.markdown(f"<hr style='border-color:rgba(128,128,128,0.2);margin:16px 0;'>", unsafe_allow_html=True)
     st.markdown(f"<div style='font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:8px;'>Date Range</div>", unsafe_allow_html=True)
     _mx = execute_query("SELECT MAX(date(order_date)) as mx, MIN(date(order_date)) as mn FROM orders")
     end_d = pd.to_datetime(_mx["mx"].iloc[0]).date() if (not _mx.empty and _mx["mx"].iloc[0]) else datetime.now().date()
@@ -394,7 +307,7 @@ with st.sidebar:
     date_start = st.date_input("From", value=start_d, label_visibility="collapsed")
     date_end   = st.date_input("To",   value=end_d,   label_visibility="collapsed")
 
-    st.markdown(f"<hr style='border-color:{IBM_GRAY_80};margin:16px 0;'>", unsafe_allow_html=True)
+    st.markdown(f"<hr style='border-color:rgba(128,128,128,0.2);margin:16px 0;'>", unsafe_allow_html=True)
     if st.button("Refresh Alerts"):
         with st.spinner("Regenerating alerts..."):
             generate_alerts()
@@ -405,8 +318,8 @@ with st.sidebar:
         st.sidebar.success("Cache cleared.")
 
     st.markdown(f"""
-    <div style="margin-top:32px;padding:12px;background:{IBM_GRAY_80};border-left:3px solid {IBM_BLUE};font-size:0.72rem;color:{IBM_GRAY_30};">
-      <div style="font-weight:600;color:{IBM_GRAY_10};margin-bottom:4px;">DATA SOURCES</div>
+    <div class="kpi-card" style="margin-top:32px;padding:12px;border-left:3px solid {IBM_BLUE};font-size:0.72rem;">
+      <div style="font-weight:600;color:{IBM_BLUE};margin-bottom:4px;">DATA SOURCES</div>
       DataCo Smart Supply Chain<br/>
       Olist Brazilian E-Commerce<br/>
       M5 Forecasting (Walmart)
@@ -489,7 +402,7 @@ with T[0]:
         fig3.add_bar(x=wu["warehouse_name"], y=wu["utilization_pct"],
                     marker_color=colors, name="Utilization %",
                     text=wu["utilization_pct"].round(1),
-                    textposition="outside", textfont_color=IBM_GRAY_10)
+                    textposition="outside")
         fig3.add_hline(y=80, line_dash="dash", line_color=IBM_ORANGE, line_width=1.5,
                       annotation_text="80% threshold", annotation_font_color=IBM_ORANGE)
         fig3.update_layout(title="Distribution Center Capacity Utilization (%)",
@@ -576,9 +489,9 @@ with T[1]:
                 cnt = len(f[f["risk_category"]==level])
                 pct = cnt/max(len(f),1)*100
                 st.markdown(f"""<div style="display:flex;justify-content:space-between;
-                  align-items:center;padding:4px 0;border-bottom:1px solid {IBM_GRAY_80};font-size:0.78rem;">
+                  align-items:center;padding:4px 0;border-bottom:1px solid rgba(128,128,128,0.2);font-size:0.78rem;">
                   <span style="color:{color};font-weight:600;">{level}</span>
-                  <span style="color:{IBM_GRAY_10};font-family:'IBM Plex Mono',monospace;">
+                  <span style="color:inherit;font-family:'IBM Plex Mono',monospace;">
                     {cnt:,} &nbsp;({pct:.0f}%)</span>
                 </div>""", unsafe_allow_html=True)
 
@@ -594,7 +507,7 @@ with T[1]:
                       labels={"total_stock":"Total Units","avg_risk":"Avg Risk","critical":"Critical SKUs"},
                       title="Inventory by Category | Color = Avg Stockout Risk")
         fig_c.update_traces(texttemplate="%{text} crit.", textposition="outside",
-                           textfont_color=IBM_GRAY_10)
+                           )
         st.plotly_chart(apply_ibm(fig_c, 300), width='stretch')
 
         st.markdown(f"<div class='ibm-section'>CRITICAL & HIGH RISK ITEMS</div>", unsafe_allow_html=True)
@@ -629,7 +542,7 @@ with T[1]:
                             labels={"total_stock":"Total Units","category":"Category"})
             fig_inv.update_layout(showlegend=False)
             fig_inv.update_traces(text=inv_trend["total_stock"].apply(lambda x: f"{x:,.0f}"),
-                                 textposition="outside", textfont_color=IBM_GRAY_10)
+                                 textposition="outside")
             st.plotly_chart(apply_ibm(fig_inv, 300), width='stretch')
 
         # GAP FIX: Delay Impact Estimation
@@ -654,11 +567,11 @@ with T[1]:
                     avg_delay = di_df["delay_days"].mean() if "delay_days" in di_df.columns else 0
                     worst = di_df.iloc[0] if not di_df.empty else None
                     st.markdown(f"""
-                    <div style="padding:10px 0;border-bottom:1px solid {IBM_GRAY_80};">
+                    <div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,0.2);">
                       <div style="font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;">Delayed Shipments</div>
                       <div style="font-size:1.5rem;font-weight:700;color:{IBM_RED};font-family:'IBM Plex Mono',monospace;">{total_delayed_orders:,}</div>
                     </div>
-                    <div style="padding:10px 0;border-bottom:1px solid {IBM_GRAY_80};">
+                    <div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,0.2);">
                       <div style="font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;">Avg Delay</div>
                       <div style="font-size:1.5rem;font-weight:700;color:{IBM_ORANGE};font-family:'IBM Plex Mono',monospace;">{avg_delay:.1f}d</div>
                     </div>
@@ -807,9 +720,9 @@ with T[3]:
                     ("TOTAL DAYS", str((ddf['date'].max()-ddf['date'].min()).days)),
                 ]
                 for lbl, val in metrics:
-                    st.markdown(f"""<div style="padding:10px 0;border-bottom:1px solid {IBM_GRAY_80};">
+                    st.markdown(f"""<div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,0.2);">
                       <div style="font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;">{lbl}</div>
-                      <div style="font-size:1.3rem;font-weight:600;color:{IBM_WHITE};font-family:'IBM Plex Mono',monospace;">{val}</div>
+                      <div style="font-size:1.3rem;font-weight:600;color:inherit;font-family:'IBM Plex Mono',monospace;">{val}</div>
                     </div>""", unsafe_allow_html=True)
 
             st.markdown(f"<div class='ibm-section'>CATEGORY DEMAND HEATMAP (LAST 12 WEEKS)</div>", unsafe_allow_html=True)
@@ -824,7 +737,7 @@ with T[3]:
                                    color_continuous_scale=[[0,"#161616"],[0.5,IBM_BLUE],[1,IBM_CYAN]],
                                    title="Demand Intensity by Category",
                                    labels=dict(color="Units"))
-                fig_hm3.update_traces(texttemplate="%{z:.0f}", textfont_size=9, textfont_color=IBM_GRAY_10)
+                fig_hm3.update_traces(texttemplate="%{z:.0f}", textfont_size=9)
                 st.plotly_chart(apply_ibm(fig_hm3, 320), width='stretch')
 
             st.markdown(f"<div class='ibm-section'>30-DAY PREDICTIVE DEMAND FORECAST & MODEL BENCHMARK (M5 METHODOLOGY)</div>", unsafe_allow_html=True)
@@ -865,7 +778,7 @@ with T[3]:
                             st.markdown(f"""
                             <div class="kpi-card" style="border-left:3px solid {IBM_GRAY_60};">
                               <div class="kpi-label">BASELINE MODEL (SEASONAL-NAIVE)</div>
-                              <div style="font-size:1.15rem;font-weight:700;color:{IBM_GRAY_10};font-family:'IBM Plex Mono',monospace;">
+                              <div style="font-size:1.15rem;font-weight:700;color:inherit;font-family:'IBM Plex Mono',monospace;">
                                 MAE: {fc_metrics.get('baseline_mae',0):.2f} &nbsp;|&nbsp; RMSE: {fc_metrics.get('baseline_rmse',0):.2f}
                               </div>
                               <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">Lag-7 Weekly Persistence Benchmark</div>
@@ -942,13 +855,13 @@ with T[3]:
 
     else:
         st.markdown(f"""
-        <div style="background:{IBM_GRAY_90};border:1px solid {IBM_GRAY_80};border-left:4px solid {IBM_BLUE};padding:16px 20px;margin-bottom:20px;">
+        <div style="background:{IBM_GRAY_90};border:1px solid rgba(128,128,128,0.2);border-left:4px solid {IBM_BLUE};padding:16px 20px;margin-bottom:20px;">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;">
             <div>
               <div style="font-size:0.68rem;color:{IBM_BLUE_LIGHT};text-transform:uppercase;font-weight:700;letter-spacing:0.1em;">
                 IBM & CHRIST UNIVERSITY CAPSTONE  —  INSTRUCTION #3 COMPLIANCE
               </div>
-              <div style="font-size:1.2rem;font-weight:600;color:{IBM_WHITE};margin-top:2px;">
+              <div style="font-size:1.2rem;font-weight:600;color:inherit;margin-top:2px;">
                 M5 Forecasting (Walmart) — Baseline (Seasonal-Naive) vs. Advanced ML (Ridge Regression)
               </div>
             </div>
@@ -1013,7 +926,7 @@ with T[3]:
                     st.markdown(f"""
                     <div class="kpi-card" style="border-left:3px solid {IBM_GRAY_60};">
                       <div class="kpi-label">BASELINE MODEL (SEASONAL-NAIVE)</div>
-                      <div style="font-size:1.15rem;font-weight:700;color:{IBM_GRAY_10};font-family:'IBM Plex Mono',monospace;">
+                      <div style="font-size:1.15rem;font-weight:700;color:inherit;font-family:'IBM Plex Mono',monospace;">
                         RMSE: {base_rmse:.3f}
                       </div>
                       <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">MAE: {base_mae:.3f} | Lag-7 Persistence</div>
@@ -1202,7 +1115,7 @@ with T[4]:
                     st.markdown(f"""
                     <div class="bottleneck-card">
                       <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-                        <span style="font-weight:600;color:{IBM_GRAY_10};font-size:0.82rem;">{row['supplier_name']}</span>
+                        <span style="font-weight:600;color:inherit;font-size:0.82rem;">{row['supplier_name']}</span>
                         <span style="color:{bar_color};font-family:'IBM Plex Mono',monospace;font-size:0.78rem;">{score:.2f}</span>
                       </div>
                       <div style="font-size:0.72rem;color:{IBM_GRAY_60};margin-bottom:6px;">
@@ -1224,7 +1137,7 @@ with T[4]:
                           labels={"customer_region":"Region","delay_rate":"Delay Rate","avg_delay":"Avg Delay (days)"},
                           title="Shipment Delay Rate by Destination Region")
             fig_r.update_traces(text=reg_df["delay_rate"].mul(100).round(1).astype(str)+"%",
-                               textposition="outside", textfont_color=IBM_GRAY_10)
+                               textposition="outside")
             st.plotly_chart(apply_ibm(fig_r, 300), width='stretch')
 
         st.markdown(f"<div class='ibm-section'>SUPPLIER SCORECARD</div>", unsafe_allow_html=True)
@@ -1305,7 +1218,7 @@ with T[5]:
             for sv, cnt, col in zip(sev_order, sev_counts, sev_colors):
                 fig_sv.add_bar(x=[sv], y=[cnt], name=sv, marker_color=col,
                               text=[cnt], textposition="outside",
-                              textfont_color=IBM_GRAY_10)
+                              )
             fig_sv.update_layout(title="Alert Count by Severity", showlegend=False)
             st.plotly_chart(apply_ibm(fig_sv, 340), width='stretch')
 
@@ -1346,7 +1259,7 @@ with T[5]:
         """, unsafe_allow_html=True)
 
     if fa.empty:
-        st.markdown(f"<div style='color:{IBM_GREEN};padding:24px;text-align:center;border:1px solid {IBM_GRAY_80};'>"
+        st.markdown(f"<div style='color:{IBM_GREEN};padding:24px;text-align:center;border:1px solid rgba(128,128,128,0.2);'>"
                     f"    No alerts match the current filter</div>", unsafe_allow_html=True)
 
 #   *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *  
@@ -1375,13 +1288,13 @@ with T[6]:
     # Executive header
     now_str = datetime.now().strftime("%B %d, %Y  -  %H:%M UTC+5:30")
     st.markdown(f"""
-    <div style="background:{IBM_GRAY_90};border:1px solid {IBM_GRAY_80};
+    <div style="background:{IBM_GRAY_90};border:1px solid rgba(128,128,128,0.2);
                 border-left:4px solid {IBM_BLUE};padding:20px 24px;margin-bottom:20px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;">
         <div>
           <div style="font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;
                       letter-spacing:0.1em;margin-bottom:6px;">IBM SUPPLY CHAIN INTELLIGENCE</div>
-          <div style="font-size:1.4rem;font-weight:700;color:{IBM_WHITE};">Executive Summary Report</div>
+          <div style="font-size:1.4rem;font-weight:700;color:inherit;">Executive Summary Report</div>
           <div style="font-size:0.78rem;color:{IBM_GRAY_60};margin-top:4px;font-family:'IBM Plex Mono',monospace;">{now_str}</div>
         </div>
         <div style="text-align:right;">
@@ -1424,9 +1337,9 @@ with T[6]:
         st.markdown(f"<div class='ibm-section'>KEY PERFORMANCE INDICATORS</div>", unsafe_allow_html=True)
         kpi_rows = [
             ("Inventory Value",        f"${k2.get('inventory_value',0):>14,.0f}", IBM_BLUE_LIGHT),
-            ("Total Units in Stock",   f"{k2.get('total_units',0):>14,}",         IBM_GRAY_10),
+            ("Total Units in Stock",   f"{k2.get('total_units',0):>14,}",         'inherit'),
             ("On-Time Delivery Rate",  f"{k2.get('on_time_rate',0):>13.1f}%",     IBM_GREEN if k2.get('on_time_rate',0)>=90 else IBM_ORANGE),
-            ("Orders Last 30 Days",    f"{k2.get('total_orders_30d',0):>14,}",    IBM_GRAY_10),
+            ("Orders Last 30 Days",    f"{k2.get('total_orders_30d',0):>14,}",    'inherit'),
             ("Currently In Transit",   f"{k2.get('in_transit',0):>14,}",          IBM_BLUE_LIGHT),
             ("Active Alerts",          f"{k2.get('active_alerts',0):>14,}",       IBM_YELLOW),
             ("Critical Alerts",        f"{k2.get('critical_alerts',0):>14,}",     IBM_RED),
@@ -1434,7 +1347,7 @@ with T[6]:
         ]
         for lbl, val, col in kpi_rows:
             st.markdown(f"""<div style="display:flex;justify-content:space-between;
-              padding:6px 0;border-bottom:1px solid {IBM_GRAY_80};font-size:0.82rem;">
+              padding:6px 0;border-bottom:1px solid rgba(128,128,128,0.2);font-size:0.82rem;">
               <span style="color:{IBM_GRAY_60};">{lbl}</span>
               <span style="color:{col};font-family:'IBM Plex Mono',monospace;font-weight:600;">{val}</span>
             </div>""", unsafe_allow_html=True)
