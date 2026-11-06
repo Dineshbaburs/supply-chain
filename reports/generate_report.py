@@ -145,8 +145,8 @@ tr:nth-child(even){{background:#f4f4f4}}
                 gain_col = "#24a148" if gain > 0 else "#da1e28"
                 html += (f'<tr><td>{c_id}</td><td>{d_id}</td><td><strong>{i_id}</strong></td>'
                          f'<td>{b_r:.3f}</td><td>{m_r:.3f}</td>'
-                         f'<td style="color:{gain_col};font-weight:700">+{gain:.1f}%</td>'
-                         f'<td><span class="badge badge-low">Ridge ML Superior</span></td></tr>\n')
+                         f'<td style="color:{gain_col};font-weight:700">{gain:+.1f}%</td>'
+                         f'<td><span class="badge {"badge-low" if gain > 0 else "badge-high"}">{"Ridge ML Superior" if gain > 0 else "Baseline Parity"}</span></td></tr>\n')
             html += '</tbody></table>\n'
     except Exception:
         pass
@@ -155,7 +155,7 @@ tr:nth-child(even){{background:#f4f4f4}}
         ("Replenishment Action Required","#da1e28",f"{kpis.get('critical_alerts',0)} SKU-locations are at CRITICAL stockout risk. Initiate emergency purchase orders immediately for items with fewer than 7 days of supply remaining. Prioritize high-velocity products in high-demand regions."),
         ("Reduce Lead Times","#0f62fe","Suppliers with average lead time greater than 14 days should be renegotiated or replaced. Consider dual-sourcing strategies for top-10 products by demand volume. Target: reduce avg lead time by 20% within 90 days."),
         ("Shipment Delay Mitigation","#ff832b",f"Currently {kpis.get('in_transit',0)} orders in transit with {kpis.get('delayed_orders',0)} delayed in the last 30 days. Proactively communicate with affected customers, reroute critical shipments, and audit top-delayed carriers."),
-        ("Demand Forecasting Integration (DataCo & M5)","#24a148","30-day predictive demand forecasts (Ridge Regression model) are active across both DataCo Supply Chain and M5 Walmart datasets, yielding an average +29.3% accuracy improvement over Seasonal-Naive baselines. Procurement cycles aligned to forecast peaks."),
+        ("Demand Forecasting Integration (DataCo & M5)","#24a148","30-day predictive demand forecasts (Ridge Regression model) are active across both DataCo Supply Chain and M5 Walmart datasets, benchmarked against Seasonal-Naive baselines (see the M5 benchmark table for measured gains). Procurement cycles aligned to forecast peaks."),
     ]
     html += '<div class="section-title">Actionable Recommendations</div>\n'
     for title, color, text in recs:
@@ -169,3 +169,4 @@ tr:nth-child(even){{background:#f4f4f4}}
 if __name__ == "__main__":
     path = generate_html_report()
     print(f"Open in browser: file:///{path}")
+
