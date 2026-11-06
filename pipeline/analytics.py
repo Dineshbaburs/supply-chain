@@ -211,24 +211,25 @@ def get_order_fulfillment_rate(group_by='status', start_date=None, end_date=None
     return execute_query(q, params=tuple(params))
 
 def get_supplier_performance():
-    q = """
-        SELECT s.supplier_id, s.supplier_name, s.country, s.reliability_score, s.avg_lead_days,
-               COUNT(o.order_id) as total_orders,
-               SUM(CASE WHEN o.status='Delivered' THEN 1 ELSE 0 END) as delivered,
-               SUM(CASE WHEN o.status='Delayed' THEN 1 ELSE 0 END) as delayed,
-               SUM(CASE WHEN o.status='Cancelled' THEN 1 ELSE 0 END) as cancelled,
-               AVG(CASE WHEN o.delay_days > 0 THEN o.delay_days ELSE NULL END) as avg_delay_days,
-               SUM(o.quantity * p.unit_price) as total_order_value
-        FROM suppliers s
-        LEFT JOIN orders o ON s.supplier_id = o.supplier_id
-        LEFT JOIN products p ON o.product_id = p.product_id
-        GROUP BY s.supplier_id
-        ORDER BY delayed DESC
     """
-    df = execute_query(q)
-    df['on_time_rate'] = (df['delivered'] / df['total_orders'].clip(lower=1) * 100).round(1)
-    df['delay_rate'] = (df['delayed'] / df['total_orders'].clip(lower=1) * 100).round(1)
-    return df
+    Supplier scorecard. Delivery performance comes from the supplier's replenishment purchase orders
+    (late = arrived/outstanding > 2 days after the promised date); reliability_score and avg_lead_days
+    are the real Olist seller metrics.
+    """
+    from models.stockout_risk import supplier_po_stats
+    sup = execute_query("SELECT supplier_id, supplier_name, country, reliability_score, avg_lead_days FROM suppliers")
+    st = supplier_po_stats()
+    df = sup.merge(st, on="supplier_id", how="left")
+    for c in ("n_po", "n_late", "overdue_open", "overdue_units", "value"):
+        df[c] = df[c].fillna(0)
+    df["total_orders"] = df["n_po"].astype(int)
+    df["delayed"] = df["n_late"].astype(int)
+    df["delivered"] = (df["n_po"] - df["n_late"]).astype(int)
+    df["cancelled"] = 0
+    df["total_order_value"] = df["value"]
+    df["on_time_rate"] = ((1 - df["late_rate"].fillna(0)) * 100).where(df["n_po"] > 0, 100.0).round(1)
+    df["delay_rate"] = (df["late_rate"].fillna(0) * 100).round(1)
+    return df.sort_values("delayed", ascending=False).reset_index(drop=True)
 
 def get_warehouse_utilization():
     q = """
@@ -245,71 +246,95 @@ def get_warehouse_utilization():
     df['utilization_pct'] = (df['current_stock'] / df['capacity'].clip(lower=1) * 100).round(1)
     return df
 
+def get_po_lead_time_summary(min_po=5, limit=10):
+    """Promised vs actual replenishment lead time per supplier (received purchase orders)."""
+    po = execute_query("""
+        SELECT r.supplier_id, sup.supplier_name, sup.country, r.order_date, r.promised_arrival, r.actual_arrival
+        FROM replenishment_orders r JOIN suppliers sup ON r.supplier_id = sup.supplier_id
+        WHERE r.status = 'Received'
+    """)
+    if po.empty:
+        return pd.DataFrame(columns=['supplier_name', 'country', 'avg_lead', 'exp_lead', 'n', 'late_rate'])
+    od = pd.to_datetime(po['order_date'])
+    po['exp'] = (pd.to_datetime(po['promised_arrival']) - od).dt.days
+    po['act'] = (pd.to_datetime(po['actual_arrival']) - od).dt.days
+    po['late'] = (po['act'] - po['exp']) > 2
+    g = po.groupby(['supplier_id', 'supplier_name', 'country']).agg(
+        avg_lead=('act', 'mean'), exp_lead=('exp', 'mean'), n=('act', 'size'), late_rate=('late', 'mean')).reset_index()
+    g = g[g['n'] >= min_po]
+    g[['avg_lead', 'exp_lead']] = g[['avg_lead', 'exp_lead']].round(1)
+    g['late_rate'] = (g['late_rate'] * 100).round(1)
+    return g.sort_values('avg_lead', ascending=False).head(limit).reset_index(drop=True)
+
+
 def get_actionable_insights(stockout_df=None):
+    """Replenishment list, where delays happen, and how to reduce lead time (with a what-if)."""
+    from models.stockout_risk import calculate_stockout_risk, get_sim_date
     insights = []
-    # Items needing replenishment
-    replen_q = """
-        SELECT p.product_name, p.category, w.warehouse_name, w.region,
-               i.stock_level, p.reorder_point, p.reorder_qty,
-               i.stock_level - p.reorder_point as stock_gap
-        FROM inventory i
-        JOIN products p ON i.product_id = p.product_id
-        JOIN warehouses w ON i.warehouse_id = w.warehouse_id
-        WHERE i.stock_level <= p.reorder_point
-        ORDER BY (i.stock_level - p.reorder_point) ASC
-        LIMIT 15
-    """
-    replen = execute_query(replen_q)
-    if not replen.empty:
+    if stockout_df is None or stockout_df.empty:
+        stockout_df = calculate_stockout_risk(verbose=False)
+
+    # 1. Which items need replenishment (forecast demand over lead time vs stock + incoming)
+    if stockout_df is not None and not stockout_df.empty:
+        rep = stockout_df[stockout_df['needs_replenishment']].sort_values(
+            ['stockout_probability', 'days_of_stock'], ascending=[False, True]).head(15)
+        if not rep.empty:
+            insights.append({
+                'type': 'REPLENISHMENT',
+                'title': f"{int(stockout_df['needs_replenishment'].sum())} Locations Need Replenishment (top {len(rep)} shown)",
+                'data': rep[['product_name', 'warehouse_name', 'supplier_name', 'stock_level', 'incoming_stock',
+                             'lead_time_days', 'stockout_probability', 'replenishment_qty']].round(2),
+                'priority': 'CRITICAL'})
+
+    # 2. Where delays are happening: region x carrier hot-spots over the last 90 days
+    since = (get_sim_date() - pd.Timedelta(days=90)).strftime('%Y-%m-%d')
+    hot = execute_query("""
+        SELECT destination_region, carrier, COUNT(*) AS shipments,
+               SUM(CASE WHEN status='Delayed' THEN 1 ELSE 0 END) AS delayed,
+               AVG(CASE WHEN delay_days > 0 THEN delay_days END) AS avg_delay_days
+        FROM shipments WHERE shipped_date >= ? AND status <> 'Cancelled'
+        GROUP BY destination_region, carrier HAVING COUNT(*) >= 20
+    """, params=(since,))
+    if not hot.empty:
+        hot['delay_rate_pct'] = (hot['delayed'] / hot['shipments'] * 100).round(1)
+        hot['avg_delay_days'] = hot['avg_delay_days'].round(1)
         insights.append({
-            'type': 'REPLENISHMENT',
-            'title': f'{len(replen)} Items Need Immediate Replenishment',
-            'data': replen,
-            'priority': 'CRITICAL'
-        })
-    # Top delayed shipments
-    delay_q = """
-        SELECT p.product_name, s.carrier, s.destination_region, s.delay_days,
-               sup.supplier_name
-        FROM shipments s
-        JOIN orders o ON s.order_id = o.order_id
-        JOIN products p ON o.product_id = p.product_id
-        JOIN suppliers sup ON o.supplier_id = sup.supplier_id
-        WHERE s.status = 'Delayed'
+            'type': 'DELAY_HOTSPOTS',
+            'title': 'Delay Hot-Spots: Region x Carrier (last 90 days)',
+            'data': hot.sort_values('delay_rate_pct', ascending=False).head(10)[
+                ['destination_region', 'carrier', 'shipments', 'delay_rate_pct', 'avg_delay_days']],
+            'priority': 'HIGH'})
+
+    # 3. Most delayed shipments still open or recent
+    delays = execute_query("""
+        SELECT s.shipment_id, s.carrier, s.destination_region, s.delay_days, s.estimated_arrival
+        FROM shipments s WHERE s.status = 'Delayed' AND s.shipped_date >= ?
         ORDER BY s.delay_days DESC LIMIT 10
-    """
-    delays = execute_query(delay_q)
+    """, params=(since,))
     if not delays.empty:
-        insights.append({
-            'type': 'DELAYS',
-            'title': f'Top {len(delays)} Most Delayed Shipments',
-            'data': delays,
-            'priority': 'HIGH'
-        })
-    # Lead time reduction opportunities
-    lead_q = """
-        SELECT sup.supplier_name, sup.country, 
-               AVG(CAST(julianday(o.actual_delivery_date) - julianday(o.order_date) AS REAL)) as avg_lead_time,
-               AVG(CAST(julianday(o.expected_delivery_date) - julianday(o.order_date) AS REAL)) as expected_lead_time,
-               COUNT(*) as order_count
-        FROM orders o
-        JOIN suppliers sup ON o.supplier_id = sup.supplier_id
-        WHERE o.status = 'Delivered'
-        GROUP BY sup.supplier_id
-        HAVING order_count >= 10
-        ORDER BY avg_lead_time DESC
-        LIMIT 5
-    """
-    lead_times = execute_query(lead_q)
-    if not lead_times.empty:
-        insights.append({
-            'type': 'LEAD_TIME',
-            'title': 'Top 5 Suppliers with Longest Lead Times',
-            'data': lead_times,
-            'priority': 'MEDIUM'
-        })
+        insights.append({'type': 'DELAYS', 'title': f'Top {len(delays)} Most Delayed Shipments (last 90 days)',
+                         'data': delays, 'priority': 'HIGH'})
+
+    # 4. How to reduce lead time: slowest / least reliable suppliers + what-if
+    lt = get_po_lead_time_summary(limit=5)
+    if not lt.empty:
+        insights.append({'type': 'LEAD_TIME', 'title': 'Suppliers with the Longest Replenishment Lead Times',
+                         'data': lt, 'priority': 'MEDIUM'})
+    base = stockout_df
+    if base is not None and not base.empty:
+        rows = []
+        for scale in (1.0, 0.85, 0.75, 0.5):
+            r = base if scale == 1.0 else calculate_stockout_risk(verbose=False, lead_time_scale=scale)
+            rows.append({'scenario': 'Current lead times' if scale == 1.0 else f'Lead times {int((1-scale)*100)}% shorter',
+                         'critical_or_high_locations': int(r['risk_category'].isin(['CRITICAL', 'HIGH']).sum()),
+                         'avg_stockout_probability_pct': round(float(r['stockout_probability'].mean() * 100), 2),
+                         'locations_needing_replenishment': int(r['needs_replenishment'].sum())})
+        insights.append({'type': 'LEAD_TIME_WHATIF',
+                         'title': 'What-if: impact of faster suppliers on stockout risk',
+                         'data': pd.DataFrame(rows), 'priority': 'MEDIUM'})
     return insights
 
 if __name__ == '__main__':
     kpis = get_kpi_summary()
     print("KPIs:", kpis)
+
