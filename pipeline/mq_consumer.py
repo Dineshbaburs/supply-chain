@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import execute_write, bulk_insert, execute_query
+from pipeline.stream_engine import StreamEngine
 
 # -- MQ Consumer ---------------------------------------------------------------
 class MQConsumer:
@@ -23,14 +23,6 @@ class MQConsumer:
     Reads JSON messages from IBM MQ and routes them to the correct DB table.
     Falls back to simulated in-memory queue if MQ is not configured.
     """
-
-    TABLE_MAP = {
-        "orders":    "orders",
-        "inventory": "inventory",
-        "shipments": "shipments",
-        "demand":    "demand_history",
-        "suppliers": "suppliers",
-    }
 
     def __init__(self):
         self.host    = os.getenv("MQ_HOST", "")
@@ -43,6 +35,8 @@ class MQConsumer:
         self.running = False
         self._q_obj  = None
         self._qmgr_obj = None
+        self.engine = StreamEngine()
+        self.applied = 0
 
     def connect(self):
         """Connect to IBM MQ. Returns True if connected, False for local mode."""
@@ -66,16 +60,16 @@ class MQConsumer:
             return False
 
     def process_message(self, raw_msg):
-        """Parse a JSON MQ message and persist it to the database."""
+        """Parse a JSON order message and apply it to the database (idempotent)."""
         try:
             data = json.loads(raw_msg)
-            dataset = data.pop("_dataset", "orders")
-            data.pop("_stream_ts", None)
-            data.pop("_row_index", None)
-            data.pop("_iteration", None)
-            table = self.TABLE_MAP.get(dataset, "orders")
-            df = pd.DataFrame([data])
-            bulk_insert(df, table, if_exists="append")
+            for k in ("_dataset", "_stream_ts", "_row_index", "_iteration"):
+                data.pop(k, None)
+            self.engine.apply_event(data)
+            self.applied += 1
+            if self.applied % 250 == 0:
+                from pipeline.data_pipeline import refresh_analytics
+                refresh_analytics()
             return True
         except Exception as e:
             print(f"[MQ Consumer] Message processing error: {e}")
@@ -107,8 +101,8 @@ class MQConsumer:
 
     def consume_local_simulation(self, rate_hz=1.0, duration_seconds=60):
         """
-        Local mode: Simulate reading from the pipeline data_pipeline.py ticker.
-        Replays latest DB records as if they arrived via MQ.
+        Local mode: no MQ broker, so replay data/raw/stream_events.csv in date order
+        through the same StreamEngine.
         """
         from pipeline.data_pipeline import simulate_pipeline_tick
         self.running = True
@@ -116,7 +110,10 @@ class MQConsumer:
         interval = 1.0 / rate_hz
         print(f"[LOCAL Consumer] Simulating {rate_hz} msg/sec for {duration_seconds}s")
         while self.running and elapsed < duration_seconds:
-            changes = simulate_pipeline_tick()
+            changes = simulate_pipeline_tick(batch=1)
+            if not changes:
+                print("[LOCAL Consumer] Stream exhausted.")
+                break
             for change in changes:
                 print(f"  [MSG] {change}")
             time.sleep(interval)
@@ -157,3 +154,4 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         consumer.stop()
         print("\n[Consumer] Stopped by user.")
+
