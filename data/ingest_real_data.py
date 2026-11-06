@@ -5,7 +5,11 @@ data/ingest_real_data.py
 Ingests and transforms:
 1. DataCo Smart Supply Chain (DS1): Products, Orders, Shipments, Regions, Fulfillment Delays.
 2. Olist Brazilian E-commerce (DS2): Sellers, Delivery Timestamps, Lead-Time SLAs, Supplier Reliability.
-3. Inventory Simulation (Instruction #4): (s, Q) Continuous Review, Starting Stock Risk Tiers.
+3. Inventory simulation: (s, Q) continuous-review policy simulated day by day (models/inventory_sim.py).
+
+The data is split at a cut-off date. Everything up to the cut-off is loaded as "history";
+the last STREAM_DAYS days (default 30) are written to data/raw/stream_events.csv and are
+replayed in date order through MQ (or the local replayer), updating the tables as messages arrive.
 """
 import os
 import sys
@@ -15,11 +19,15 @@ import sqlite3
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
+import shutil
+import zlib
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
 
-from database.db_manager import init_db, bulk_insert, execute_write, DB_PATH
+from database.db_manager import init_db, bulk_insert, execute_write, DB_PATH, MODE
+from models.inventory_sim import simulate_inventory
+from pipeline.stream_engine import compute_status
 
 random.seed(42)
 np.random.seed(42)
@@ -85,7 +93,9 @@ def ingest_olist_suppliers():
     for c in ['order_purchase_timestamp', 'order_delivered_customer_date', 'order_estimated_delivery_date']:
         merged[c] = pd.to_datetime(merged[c], errors='coerce')
 
-    delivered = merged.dropna(subset=['order_purchase_timestamp', 'order_delivered_customer_date'])
+    delivered = merged.dropna(
+        subset=['order_purchase_timestamp', 'order_delivered_customer_date']
+    ).copy()
     delivered['lead_days'] = (delivered['order_delivered_customer_date'] - delivered['order_purchase_timestamp']).dt.total_seconds() / 86400.0
     delivered['on_time'] = (delivered['order_delivered_customer_date'] <= delivered['order_estimated_delivery_date']).astype(int)
 
@@ -131,6 +141,7 @@ def ingest_dataco_products():
     df['product_id'] = df['product_id'].astype(str)
     df['unit_price'] = df['unit_price'].astype(float).round(2)
     df['unit_cost'] = (df['unit_price'] * 0.70).round(2)  # 30% gross margin assumption
+    # Catalog defaults only; real per product-warehouse (s, Q) values are set by the simulation.
     df['reorder_point'] = 50
     df['reorder_qty'] = 150
 
@@ -139,156 +150,142 @@ def ingest_dataco_products():
     return df[cols]
 
 
+def assign_supplier(product_id, warehouse_id, sup_ids):
+    """Stable (process-independent) product x warehouse -> supplier assignment."""
+    return sup_ids[zlib.crc32(f"{product_id}|{warehouse_id}".encode()) % len(sup_ids)]
+
+
 def ingest_dataco_orders_and_shipments(sup_df):
-    """Ingest DataCo Orders & Shipments with delay days and carrier transit metrics."""
+    """
+    Build order lines and shipments from DataCo.
+    Returns (orders_df, shipments_df) with raw dates; statuses are derived later for a given
+    "now" so history and stream use the same lifecycle rules.
+    """
     print("[3/6] Processing DataCo Orders & Shipments (DS1)...")
-    ord_csv = os.path.join(DS1_DIR, "orders_processed.csv")
-    shp_csv = os.path.join(DS1_DIR, "shipments_processed.csv")
-
-    ord_df = pd.read_csv(ord_csv)
-    shp_df = pd.read_csv(shp_csv)
-
+    ord_df = pd.read_csv(os.path.join(DS1_DIR, "orders_processed.csv"))
+    shp_df = pd.read_csv(os.path.join(DS1_DIR, "shipments_processed.csv"))
     print(f"      Raw records: {len(ord_df):,} orders, {len(shp_df):,} shipment events.")
 
-    # 1. Clean & Deduplicate Shipments (1 shipment per order)
-    shp_dedup = shp_df.drop_duplicates(subset=['order_id']).copy()
-    shp_dedup['order_id_str'] = shp_dedup['order_id'].apply(lambda x: f"ORD{int(x):06d}")
+    shp = shp_df.drop_duplicates(subset=['order_id']).copy()
+    shp['order_id_str'] = shp['order_id'].apply(lambda x: f"ORD{int(x):06d}")
+    shp['origin_warehouse'] = shp['region'].map(REGION_TO_WAREHOUSE).fillna('W01')
+    shp['shipping_date_dt'] = pd.to_datetime(shp['shipping_date'], errors='coerce')
+    shp['scheduled_days'] = pd.to_numeric(shp['scheduled_days'], errors='coerce').fillna(4).astype(int)
+    shp['actual_days'] = pd.to_numeric(shp['actual_days'], errors='coerce').fillna(4).astype(int)
+    shp['delay_days'] = (shp['actual_days'] - shp['scheduled_days']).clip(lower=0)
+    shp['estimated_arrival'] = shp['shipping_date_dt'] + pd.to_timedelta(shp['scheduled_days'], unit='D')
+    shp['actual_arrival'] = shp['shipping_date_dt'] + pd.to_timedelta(shp['actual_days'], unit='D')
+    shp['ship_cancelled'] = shp['delivery_status'].astype(str).str.lower().str.contains('cancel')
 
-    # Map warehouse
-    shp_dedup['origin_warehouse'] = shp_dedup['region'].map(REGION_TO_WAREHOUSE).fillna('W01')
+    o = ord_df.copy()
+    o['order_id_str'] = o['order_id'].apply(lambda x: f"ORD{int(x):06d}")
+    o['product_id'] = o['product_id'].astype(str)
+    o['warehouse_id'] = o['region'].map(REGION_TO_WAREHOUSE).fillna('W01')
+    o['order_date_dt'] = pd.to_datetime(o['order_date'], errors='coerce')
+    o = o.dropna(subset=['order_date_dt'])
 
-    # Convert timestamps
-    shp_dedup['shipping_date_dt'] = pd.to_datetime(shp_dedup['shipping_date'], errors='coerce')
-    shp_dedup['scheduled_days'] = pd.to_numeric(shp_dedup['scheduled_days'], errors='coerce').fillna(4).astype(int)
-    shp_dedup['actual_days'] = pd.to_numeric(shp_dedup['actual_days'], errors='coerce').fillna(4).astype(int)
-    shp_dedup['delay_days'] = shp_dedup['actual_days'] - shp_dedup['scheduled_days']
-
-    shp_dedup['estimated_arrival'] = shp_dedup['shipping_date_dt'] + pd.to_timedelta(shp_dedup['scheduled_days'], unit='D')
-    shp_dedup['actual_arrival'] = shp_dedup['shipping_date_dt'] + pd.to_timedelta(shp_dedup['actual_days'], unit='D')
-
-    # Map Shipment Status
-    def map_ship_status(row):
-        d_stat = str(row['delivery_status'])
-        if d_stat == 'Late delivery':
-            return 'Delayed'
-        elif d_stat in ['Shipping on time', 'Advance shipping']:
-            return 'Delivered'
-        elif d_stat == 'Shipping canceled':
-            return 'Cancelled'
-        return 'In Transit'
-
-    shp_dedup['status'] = shp_dedup.apply(map_ship_status, axis=1)
-
-    shipments_final = pd.DataFrame({
-        'shipment_id': shp_dedup['shipment_id'],
-        'order_id': shp_dedup['order_id_str'],
-        'carrier': shp_dedup['shipping_mode'],
-        'origin_warehouse': shp_dedup['origin_warehouse'],
-        'destination_region': shp_dedup['region'],
-        'status': shp_dedup['status'],
-        'shipped_date': shp_dedup['shipping_date_dt'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'estimated_arrival': shp_dedup['estimated_arrival'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'actual_arrival': shp_dedup['actual_arrival'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'delay_days': shp_dedup['delay_days']
-    })
-
-    # 2. Process Orders
-    ord_clean = ord_df.copy()
-    ord_clean['order_id_str'] = ord_clean['order_id'].apply(lambda x: f"ORD{int(x):06d}")
-    ord_clean['product_id'] = ord_clean['product_id'].astype(str)
-    ord_clean['warehouse_id'] = ord_clean['region'].map(REGION_TO_WAREHOUSE).fillna('W01')
-
-    # Map supplier consistently per product using Olist suppliers
     sup_ids = sup_df['supplier_id'].tolist()
-    ord_clean['supplier_id'] = ord_clean['product_id'].apply(lambda p: sup_ids[hash(p) % len(sup_ids)])
+    pairs = o[['product_id', 'warehouse_id']].drop_duplicates()
+    pairs['supplier_id'] = [assign_supplier(p, w, sup_ids) for p, w in zip(pairs['product_id'], pairs['warehouse_id'])]
+    o = o.merge(pairs, on=['product_id', 'warehouse_id'], how='left')
 
-    # Merge shipment attributes to orders
-    merged_ord = ord_clean.merge(
-        shp_dedup[['order_id_str', 'status', 'delay_days', 'shipping_date_dt', 'scheduled_days', 'actual_days']],
-        on='order_id_str',
-        how='left'
-    )
+    m = o.merge(
+        shp[['order_id_str', 'shipment_id', 'shipping_mode', 'region', 'origin_warehouse', 'shipping_date_dt',
+             'scheduled_days', 'actual_days', 'delay_days', 'estimated_arrival', 'actual_arrival', 'ship_cancelled']]
+        .rename(columns={'region': 'ship_region'}),
+        on='order_id_str', how='left')
 
-    merged_ord['order_date_dt'] = pd.to_datetime(merged_ord['order_date'], errors='coerce')
-    merged_ord['expected_ship_date'] = merged_ord['order_date_dt'] + pd.to_timedelta(2, unit='D')
-    merged_ord['actual_ship_date'] = merged_ord['shipping_date_dt']
-    merged_ord['expected_delivery_date'] = merged_ord['actual_ship_date'] + pd.to_timedelta(merged_ord['scheduled_days'].fillna(4), unit='D')
-    merged_ord['actual_delivery_date'] = merged_ord['actual_ship_date'] + pd.to_timedelta(merged_ord['actual_days'].fillna(4), unit='D')
+    # Orders without a shipment record: assume ship 2 days after order, 4 days scheduled and actual.
+    m['shipping_date_dt'] = m['shipping_date_dt'].fillna(m['order_date_dt'] + pd.Timedelta(days=2))
+    m['scheduled_days'] = m['scheduled_days'].fillna(4).astype(int)
+    m['actual_days'] = m['actual_days'].fillna(4).astype(int)
+    m['delay_days'] = m['delay_days'].fillna(0).astype(int)
+    m['estimated_arrival'] = m['estimated_arrival'].fillna(m['shipping_date_dt'] + pd.to_timedelta(m['scheduled_days'], unit='D'))
+    m['actual_arrival'] = m['actual_arrival'].fillna(m['shipping_date_dt'] + pd.to_timedelta(m['actual_days'], unit='D'))
+    m['ship_cancelled'] = m['ship_cancelled'].fillna(False).astype(bool)
+    raw_status = m['order_status'].astype(str).str.upper() if 'order_status' in m.columns else pd.Series('', index=m.index)
+    m['cancelled'] = raw_status.isin(['CANCELED', 'CANCELLED', 'SUSPECTED_FRAUD']) | m['ship_cancelled']
+    m['quantity'] = pd.to_numeric(m['quantity'], errors='coerce').fillna(1).astype(int)
+    m['expected_ship_date'] = m['order_date_dt'] + pd.Timedelta(days=2)
+    m['shipment_id'] = m['shipment_id'].fillna('SHIP' + m['order_id_str'].str[3:])
+    m['shipping_mode'] = m['shipping_mode'].fillna('Standard Class')
+    m['origin_warehouse'] = m['origin_warehouse'].fillna(m['warehouse_id'])
+    m['ship_region'] = m['ship_region'].fillna(m['region'])
+    m = m.sort_values('order_date_dt', kind='stable').reset_index(drop=True)
+    print(f"      Processed {len(m):,} order lines (cancelled/fraud: {int(m['cancelled'].sum()):,}).")
+    return m
 
-    merged_ord['status'] = merged_ord['status'].fillna('Delivered')
-    merged_ord['delay_days'] = merged_ord['delay_days'].fillna(0).astype(int)
 
-    orders_final = pd.DataFrame({
-        'order_id': merged_ord['order_id_str'],
-        'product_id': merged_ord['product_id'],
-        'warehouse_id': merged_ord['warehouse_id'],
-        'supplier_id': merged_ord['supplier_id'],
-        'customer_region': merged_ord['region'],
-        'order_date': merged_ord['order_date_dt'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'expected_ship_date': merged_ord['expected_ship_date'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'actual_ship_date': merged_ord['actual_ship_date'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'expected_delivery_date': merged_ord['expected_delivery_date'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'actual_delivery_date': merged_ord['actual_delivery_date'].dt.strftime('%Y-%m-%d %H:%M:%S'),
-        'quantity': merged_ord['quantity'].fillna(1).astype(int),
-        'status': merged_ord['status'],
-        'delay_days': merged_ord['delay_days'].apply(lambda d: max(0, int(d)))
+def split_history_stream(m, stream_days):
+    latest = m['order_date_dt'].max().normalize()
+    cutoff = latest - pd.Timedelta(days=stream_days)
+    hist = m[m['order_date_dt'] < cutoff + pd.Timedelta(days=1)].copy()
+    stream = m[m['order_date_dt'] >= cutoff + pd.Timedelta(days=1)].copy()
+    return hist, stream, cutoff
+
+
+def to_orders_table(m, now):
+    status = compute_status(m['cancelled'], m['expected_delivery'], m['actual_ship'],
+                            m['actual_delivery'], m['delay_days'], now)
+    fmt = '%Y-%m-%d %H:%M:%S'
+    return pd.DataFrame({
+        'order_id': m['order_id_str'], 'product_id': m['product_id'], 'warehouse_id': m['warehouse_id'],
+        'supplier_id': m['supplier_id'], 'customer_region': m['region'],
+        'order_date': m['order_date_dt'].dt.strftime(fmt),
+        'expected_ship_date': m['expected_ship_date'].dt.strftime(fmt),
+        'actual_ship_date': m['actual_ship'].dt.strftime(fmt),
+        'expected_delivery_date': m['expected_delivery'].dt.strftime(fmt),
+        'actual_delivery_date': m['actual_delivery'].dt.strftime(fmt),
+        'quantity': m['quantity'], 'status': status.values,
+        'delay_days': m['delay_days'].astype(int),
     })
 
-    print(f"      Processed {len(orders_final):,} order lines and {len(shipments_final):,} shipments.")
-    return orders_final, shipments_final
+
+def to_shipments_table(m, now):
+    mm = m.drop_duplicates(subset=['order_id_str'])
+    status = compute_status(mm['cancelled'], mm['expected_delivery'], mm['actual_ship'],
+                            mm['actual_delivery'], mm['delay_days'], now)
+    fmt = '%Y-%m-%d %H:%M:%S'
+    return pd.DataFrame({
+        'shipment_id': mm['shipment_id'], 'order_id': mm['order_id_str'], 'carrier': mm['shipping_mode'],
+        'origin_warehouse': mm['origin_warehouse'], 'destination_region': mm['ship_region'],
+        'status': status.values,
+        'shipped_date': mm['actual_ship'].dt.strftime(fmt),
+        'estimated_arrival': mm['expected_delivery'].dt.strftime(fmt),
+        'actual_arrival': mm['actual_delivery'].dt.strftime(fmt),
+        'delay_days': mm['delay_days'].astype(int),
+    }).drop_duplicates(subset=['shipment_id'])
 
 
-def generate_demand_and_inventory(orders_df, products_df):
-    """Aggregate genuine historical daily demand and simulate warehouse inventory tiers."""
-    print("[4/6] Aggregating Demand History & Simulating Warehouse Inventory (Instruction #4)...")
-    orders_df['date'] = pd.to_datetime(orders_df['order_date']).dt.date.astype(str)
+def generate_demand_and_inventory(hist, all_pairs, sup_df, cutoff):
+    """
+    Demand = non-cancelled order quantity per product x warehouse x order date (history only).
+    Inventory = day-by-day (s, Q) simulation (see models/inventory_sim.py for the assumptions).
+    """
+    print("[4/6] Aggregating demand and simulating inventory (s,Q policy)...")
+    h = hist[~hist['cancelled']].copy()
+    h['date'] = h['order_date_dt'].dt.strftime('%Y-%m-%d')
+    demand_agg = (h.groupby(['product_id', 'warehouse_id', 'date'], as_index=False)['quantity'].sum()
+                  .rename(columns={'quantity': 'demand'}))
+    demand_agg['demand'] = demand_agg['demand'].astype(int)
+    if demand_agg.empty:
+        raise ValueError("No valid demand records were found.")
+    print(f"      Observed daily demand records: {len(demand_agg):,}")
 
-    demand_agg = orders_df.groupby(['product_id', 'warehouse_id', 'date'])['quantity'].sum().reset_index()
-    demand_agg.rename(columns={'quantity': 'demand'}, inplace=True)
-    print(f"      Aggregated {len(demand_agg):,} daily demand points across all products and warehouses.")
+    sup = sup_df.set_index('supplier_id')
+    pairs = all_pairs.copy()
+    pairs['lead_days'] = pairs['supplier_id'].map(sup['avg_lead_days']).fillna(14.0)
+    pairs['reliability'] = pairs['supplier_id'].map(sup['reliability_score']).fillna(0.8)
 
-    # Inventory Simulation per Instruction #4
-    # Compute 30-day moving average daily demand per SKU-warehouse
-    max_d = pd.to_datetime(demand_agg['date']).max()
-    cutoff = (max_d - timedelta(days=45)).strftime('%Y-%m-%d')
-    recent = demand_agg[demand_agg['date'] >= cutoff]
-    avg_demand = recent.groupby(['product_id', 'warehouse_id'])['demand'].mean().reset_index()
-
-    all_pairs = []
-    pids = products_df['product_id'].unique()
-    wids = [w['warehouse_id'] for w in WAREHOUSES]
-    for p in pids:
-        for w in wids:
-            all_pairs.append({'product_id': p, 'warehouse_id': w})
-    all_pairs_df = pd.DataFrame(all_pairs)
-    inv_base = all_pairs_df.merge(avg_demand, on=['product_id', 'warehouse_id'], how='left')
-    inv_base['demand'] = inv_base['demand'].fillna(3.0)
-
-    now_ts = datetime.now().isoformat()
-    inventory_records = []
-    for _, row in inv_base.iterrows():
-        avg_d = float(row['demand'])
-        r = random.random()
-        # Risk distribution: 15% Critical, 15% Warning, 70% Healthy (14-day lead time buffer)
-        if r < 0.15:
-            stock = int(avg_d * random.uniform(0.5, 3.0))
-        elif r < 0.30:
-            stock = int(avg_d * random.uniform(4.0, 12.0))
-        else:
-            stock = int(avg_d * random.uniform(16.0, 40.0))
-        stock = max(5, stock)
-        reserved = int(stock * random.uniform(0.05, 0.20))
-        inventory_records.append({
-            'product_id': row['product_id'],
-            'warehouse_id': row['warehouse_id'],
-            'stock_level': stock,
-            'reserved_stock': reserved,
-            'last_updated': now_ts
-        })
-
-    inv_df = pd.DataFrame(inventory_records)
-    print(f"      Simulated stock levels for {len(inv_df):,} product-warehouse pairs.")
-    return demand_agg, inv_df
+    start = pd.to_datetime(demand_agg['date']).min()
+    inv_df, po_df, _ = simulate_inventory(demand_agg, pairs, start, cutoff, seed=42)
+    inv_df['last_updated'] = (cutoff + pd.Timedelta(hours=23, minutes=59)).isoformat()
+    print(f"      Simulated {len(inv_df):,} product-warehouse stock positions, {len(po_df):,} purchase orders "
+          f"({int((po_df['status'] == 'Open').sum()):,} still open at cut-off).")
+    fill = 1 - inv_df['lost_sales_units'].sum() / max(demand_agg['demand'].sum(), 1)
+    print(f"      Simulated unit fill rate over history: {fill:.1%} "
+          f"(locations that ever stocked out: {(inv_df['stockout_days'] > 0).mean():.0%})")
+    return demand_agg, inv_df, po_df
 
 
 def main():
@@ -298,71 +295,130 @@ def main():
     print("=" * 65)
     print()
 
-    # Step 1: Remove old database & initialize fresh tables
-    print("[0/6] Initializing clean SQLite database...")
-    if os.path.exists(DB_PATH):
+    print("[0/6] Initializing database...")
+    reset_database = os.getenv("RESET_DATABASE", "false").strip().lower() == "true"
+
+    if reset_database and MODE != "cloud" and os.path.exists(DB_PATH):
+        backup_path = DB_PATH + ".backup_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+        shutil.copy2(DB_PATH, backup_path)
+        print(f"      Database backup created: {backup_path}")
+        os.remove(DB_PATH)
+        print("      Previous database removed after backup.")
+    elif MODE != "cloud" and os.path.exists(DB_PATH):
+        conn = sqlite3.connect(DB_PATH)
         try:
-            os.remove(DB_PATH)
-            print("      Removed previous database file.")
-        except Exception as e:
-            print(f"      Note on existing file: {e}")
+            populated_tables = []
+            for table in ("products", "warehouses", "suppliers", "orders", "shipments",
+                          "demand_history", "inventory"):
+                exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+                if exists and conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
+                    populated_tables.append(table)
+        finally:
+            conn.close()
+        if populated_tables:
+            raise RuntimeError(
+                "Existing supply-chain data found in " + ", ".join(populated_tables) +
+                ". To rebuild safely, back up your data and set RESET_DATABASE=true in your .env file.")
+        print("      Existing database is empty; initializing it for ingestion.")
+
     init_db()
 
-    # Step 2: Ingest Olist Sellers (DS2)
+    def insert_or_raise(dataframe, table_name):
+        inserted = bulk_insert(dataframe, table_name, if_exists='append')
+        if inserted != len(dataframe):
+            raise RuntimeError(f"Failed to insert {len(dataframe)} rows into {table_name}; "
+                               f"database helper reported {inserted}.")
+
+    # Suppliers (Olist), warehouses
     sup_df = ingest_olist_suppliers()
     sup_insert = sup_df[['supplier_id', 'supplier_name', 'country', 'reliability_score', 'avg_lead_days']]
-    bulk_insert(sup_insert, 'suppliers', if_exists='append')
-
-    # Step 3: Ingest DataCo Products (DS1)
-    prod_df = ingest_dataco_products()
-    bulk_insert(prod_df, 'products', if_exists='append')
-
-    # Step 4: Insert Warehouses
+    insert_or_raise(sup_insert, 'suppliers')
     wh_df = pd.DataFrame(WAREHOUSES)
-    bulk_insert(wh_df[['warehouse_id', 'warehouse_name', 'region', 'country', 'capacity']], 'warehouses', if_exists='append')
+    insert_or_raise(wh_df[['warehouse_id', 'warehouse_name', 'region', 'country', 'capacity']], 'warehouses')
     print(f"      Loaded {len(wh_df)} global distribution centers.")
 
-    # Step 5: Ingest Orders & Shipments (DS1)
-    orders_df, shipments_df = ingest_dataco_orders_and_shipments(sup_df)
-    bulk_insert(orders_df, 'orders', if_exists='append')
-    bulk_insert(shipments_df, 'shipments', if_exists='append')
+    # Orders + shipments (DataCo), split into history and stream
+    prod_df = ingest_dataco_products()
+    m = ingest_dataco_orders_and_shipments(sup_df)
+    m['actual_ship'] = m['shipping_date_dt']
+    m['expected_delivery'] = m['estimated_arrival']
+    m['actual_delivery'] = m['actual_arrival']
 
-    # Step 6: Demand History & Inventory
-    demand_df, inv_df = generate_demand_and_inventory(orders_df, prod_df)
-    bulk_insert(demand_df, 'demand_history', if_exists='append')
-    bulk_insert(inv_df, 'inventory', if_exists='append')
+    stream_days = int(os.getenv("STREAM_DAYS", "30"))
+    hist, stream, cutoff = split_history_stream(m, stream_days)
+    now = cutoff + pd.Timedelta(hours=23, minutes=59, seconds=59)
+    print(f"      History: {len(hist):,} order lines up to {cutoff.date()}  |  "
+          f"Stream (replayed live): {len(stream):,} order lines after that.")
 
-    # Export clean CSVs for MQ Streaming Replay
+    orders_hist = to_orders_table(hist, now)
+    shipments_hist = to_shipments_table(hist, now)
+    insert_or_raise(orders_hist, 'orders')
+    insert_or_raise(shipments_hist, 'shipments')
+
+    # Demand + simulated inventory + purchase orders
+    all_pairs = m[['product_id', 'warehouse_id', 'supplier_id']].drop_duplicates(['product_id', 'warehouse_id'])
+    demand_df, inv_df, po_df = generate_demand_and_inventory(hist, all_pairs, sup_df, cutoff)
+    insert_or_raise(demand_df, 'demand_history')
+    insert_or_raise(inv_df, 'inventory')
+    if len(po_df):
+        insert_or_raise(po_df, 'replenishment_orders')
+
+    # Catalog-level reorder defaults = average of simulated location policies
+    agg = inv_df.groupby('product_id').agg(rp=('reorder_point', 'mean'), rq=('reorder_qty', 'mean')).round().astype(int)
+    prod_df = prod_df.merge(agg, left_on='product_id', right_index=True, how='left')
+    prod_df['reorder_point'] = prod_df['rp'].fillna(prod_df['reorder_point']).astype(int)
+    prod_df['reorder_qty'] = prod_df['rq'].fillna(prod_df['reorder_qty']).astype(int)
+    insert_or_raise(prod_df.drop(columns=['rp', 'rq']), 'products')
+
+    # Stream events (orders + their shipment), strictly in date order
+    fmt = '%Y-%m-%d %H:%M:%S'
+    ev = to_orders_table(stream, stream['order_date_dt'].min() - pd.Timedelta(days=1)) if len(stream) else pd.DataFrame()
+    if len(stream):
+        ev['status'] = 'Processing'
+        ev['cancelled'] = stream['cancelled'].astype(int).values
+        ev['shipment_id'] = stream['shipment_id'].values
+        ev['carrier'] = stream['shipping_mode'].values
+        ev['origin_warehouse'] = stream['origin_warehouse'].values
+        ev['destination_region'] = stream['ship_region'].values
+        ev = ev.sort_values('order_date', kind='stable').reset_index(drop=True)
+
     raw_dir = os.path.join(BASE_DIR, "data", "raw")
     os.makedirs(raw_dir, exist_ok=True)
-    orders_df.to_csv(os.path.join(raw_dir, "orders.csv"), index=False)
-    shipments_df.to_csv(os.path.join(raw_dir, "shipments.csv"), index=False)
+    ev.to_csv(os.path.join(raw_dir, "stream_events.csv"), index=False)
+    orders_hist.to_csv(os.path.join(raw_dir, "orders.csv"), index=False)
+    shipments_hist.to_csv(os.path.join(raw_dir, "shipments.csv"), index=False)
     sup_insert.to_csv(os.path.join(raw_dir, "suppliers.csv"), index=False)
     inv_df.to_csv(os.path.join(raw_dir, "inventory.csv"), index=False)
     demand_df.to_csv(os.path.join(raw_dir, "demand.csv"), index=False)
-    print("      Exported clean CSVs to data/raw/ for MQ streaming replay.")
+    print(f"      Exported CSVs to data/raw/ (stream_events.csv = {len(ev):,} events for the live replay).")
 
-    # Add indexes for ultra-fast dashboard queries
+    now_iso = datetime.now().isoformat()
+    for k, v in {"sim_date": str(cutoff.date()), "stream_total": str(len(ev)), "stream_processed": "0",
+                 "history_cutoff": str(cutoff.date())}.items():
+        execute_write("DELETE FROM pipeline_state WHERE key = ?", (k,))
+        execute_write("INSERT INTO pipeline_state (key, value, updated_at) VALUES (?,?,?)", (k, v, now_iso))
+
     print("      Creating database query indexes...")
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.cursor()
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_orders_oid ON orders(order_id);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_orders_pid ON orders(product_id);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_orders_wid ON orders(warehouse_id);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_orders_sid ON orders(supplier_id);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_orders_dt ON orders(order_date);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_orders_st ON orders(status);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_shipments_oid ON shipments(order_id);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_shipments_delay ON shipments(delay_days);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_demand_pwd ON demand_history(product_id, warehouse_id, date);")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_inventory_pw ON inventory(product_id, warehouse_id);")
-    conn.commit()
-    conn.close()
+    if MODE != "cloud":
+        with sqlite3.connect(DB_PATH) as conn:
+            cur = conn.cursor()
+            for stmt in ("CREATE INDEX IF NOT EXISTS idx_orders_oid ON orders(order_id)",
+                         "CREATE INDEX IF NOT EXISTS idx_orders_pid ON orders(product_id)",
+                         "CREATE INDEX IF NOT EXISTS idx_orders_wid ON orders(warehouse_id)",
+                         "CREATE INDEX IF NOT EXISTS idx_orders_sid ON orders(supplier_id)",
+                         "CREATE INDEX IF NOT EXISTS idx_orders_dt ON orders(order_date)",
+                         "CREATE INDEX IF NOT EXISTS idx_orders_st ON orders(status)",
+                         "CREATE INDEX IF NOT EXISTS idx_shipments_oid ON shipments(order_id)",
+                         "CREATE INDEX IF NOT EXISTS idx_shipments_delay ON shipments(delay_days)",
+                         "CREATE INDEX IF NOT EXISTS idx_demand_pwd ON demand_history(product_id, warehouse_id, date)",
+                         "CREATE INDEX IF NOT EXISTS idx_inventory_pw ON inventory(product_id, warehouse_id)"):
+                cur.execute(stmt)
 
     print()
     print("=" * 65)
     print(f"  DATA INGESTION COMPLETED IN {time.time()-t0:.1f}s!")
     print("=" * 65)
+
 
 if __name__ == '__main__':
     main()
