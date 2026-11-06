@@ -24,10 +24,10 @@ def main():
     print()
 
     # Step 2: Run demand forecasts (limited for speed)
-    print("[2/5] Running demand forecasts (sample products)...")
+    print("[2/5] Running demand forecasts for every product x warehouse (70-day horizon)...")
     t0 = time.time()
     from models.demand_forecast import run_all_forecasts
-    forecasts = run_all_forecasts(horizon=30, limit=10)
+    forecasts = run_all_forecasts(horizon=70)
     print(f"      Done in {time.time()-t0:.1f}s")
     print()
 
@@ -46,7 +46,7 @@ def main():
     print("[4/5] Calculating stockout risk...")
     t0 = time.time()
     from models.stockout_risk import calculate_stockout_risk
-    risk_df = calculate_stockout_risk(lead_time_days=14)
+    risk_df = calculate_stockout_risk()
     print(f"      Done in {time.time()-t0:.1f}s")
     print()
 
@@ -65,9 +65,13 @@ def main():
     print()
 
     print("=" * 60)
-    print("  SETUP COMPLETE! Run the dashboard with:")
-    print("  streamlit run dashboard/app.py")
+    print("  SETUP COMPLETE!")
+    print("  1) Start the live replay (new orders arrive in date order):")
+    print("       python pipeline/data_pipeline.py --rate 20        (local, no MQ)")
+    print("       python pipeline/mq_publisher.py  +  python pipeline/mq_consumer.py   (IBM MQ)")
+    print("  2) Run the dashboard:  streamlit run dashboard/app.py")
     print("=" * 60)
 
 if __name__ == "__main__":
     main()
+
