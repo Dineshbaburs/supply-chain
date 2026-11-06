@@ -6,7 +6,7 @@ Replays static CSV datasets as live IBM MQ messages
 (as specified in the IBM company guide).
 
 Usage:
-    python pipeline/mq_publisher.py --dataset orders --rate 2.0 --loop
+    python pipeline/mq_publisher.py --dataset stream --rate 5.0
 
 Requires .env with MQ_* credentials.
 Falls back to console print if MQ is unavailable (for local testing).
@@ -100,7 +100,7 @@ def replay(csv_path, publish, rate_hz=1.0, loop=False, dataset_name=""):
     df.columns = [c.lower().replace(" ", "_") for c in df.columns]
 
     # Instruction 5: Sort strictly in chronological date order
-    date_candidates = ["order_date", "date", "shipped_date", "last_updated"]
+    date_candidates = ["order_date", "date"]
     for dc in date_candidates:
         if dc in df.columns:
             df[dc] = pd.to_datetime(df[dc], errors="coerce")
@@ -131,11 +131,8 @@ def replay(csv_path, publish, rate_hz=1.0, loop=False, dataset_name=""):
 
 # -- Dataset paths -------------------------------------------------------------
 DATASET_MAP = {
-    "orders":    os.path.join(BASE_DIR, "data", "raw", "orders.csv"),
-    "inventory": os.path.join(BASE_DIR, "data", "raw", "inventory.csv"),
-    "shipments": os.path.join(BASE_DIR, "data", "raw", "shipments.csv"),
-    "demand":    os.path.join(BASE_DIR, "data", "raw", "demand_history.csv"),
-    "suppliers": os.path.join(BASE_DIR, "data", "raw", "suppliers.csv"),
+    # Orders that arrived after the history cut-off, with their shipment details, in date order.
+    "stream": os.path.join(BASE_DIR, "data", "raw", "stream_events.csv"),
 }
 
 def export_raw_csvs():
@@ -155,7 +152,7 @@ def export_raw_csvs():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="IBM Supply Chain MQ Publisher")
-    parser.add_argument("--dataset", default="orders",
+    parser.add_argument("--dataset", default="stream",
                        choices=list(DATASET_MAP.keys()), help="Dataset to stream")
     parser.add_argument("--rate", type=float, default=1.0, help="Rows per second")
     parser.add_argument("--loop", action="store_true", help="Loop continuously")
@@ -169,7 +166,7 @@ if __name__ == "__main__":
     csv_path = DATASET_MAP[args.dataset]
     if not os.path.exists(csv_path):
         print(f"[ERROR] CSV not found: {csv_path}")
-        print("[HINT] Run with --export-raw first to generate CSVs from the database.")
+        print("[HINT] Run `python setup.py` first (it writes data/raw/stream_events.csv).")
         sys.exit(1)
 
     try:
@@ -179,3 +176,4 @@ if __name__ == "__main__":
             q_obj.close()
         if qmgr_obj:
             qmgr_obj.disconnect()
+
