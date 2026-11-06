@@ -13,7 +13,13 @@ warnings.filterwarnings('ignore')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.db_manager import execute_query, bulk_insert, execute_write
 
-def create_features(df, date_col='date'):
+FEATURE_COLS = ['day_of_year', 'day_of_week', 'month', 'quarter', 'week_of_year',
+                'is_weekend', 'sin_doy', 'cos_doy', 'sin_dow', 'cos_dow', 't',
+                'lag_7', 'lag_14', 'lag_21', 'lag_28',
+                'rolling_7_mean', 'rolling_14_mean', 'rolling_28_mean', 'rolling_7_std']
+
+
+def create_features(df, date_col='date', t0=None):
     df = df.copy()
     df[date_col] = pd.to_datetime(df[date_col])
     df['day_of_year'] = df[date_col].dt.dayofyear
@@ -26,10 +32,12 @@ def create_features(df, date_col='date'):
     df['cos_doy'] = np.cos(2 * np.pi * df['day_of_year'] / 365)
     df['sin_dow'] = np.sin(2 * np.pi * df['day_of_week'] / 7)
     df['cos_dow'] = np.cos(2 * np.pi * df['day_of_week'] / 7)
-    df['t'] = (df[date_col] - df[date_col].min()).dt.days
+    origin = pd.to_datetime(t0) if t0 is not None else df[date_col].min()
+    df['t'] = (df[date_col] - origin).dt.days
     return df
 
-def add_lag_features(df, target_col='demand', lags=[7, 14, 21, 28]):
+
+def add_lag_features(df, target_col='demand', lags=(7, 14, 21, 28)):
     df = df.sort_values('date').copy()
     for lag in lags:
         df[f'lag_{lag}'] = df[target_col].shift(lag)
@@ -39,38 +47,58 @@ def add_lag_features(df, target_col='demand', lags=[7, 14, 21, 28]):
     df['rolling_7_std'] = df[target_col].shift(1).rolling(7).std()
     return df
 
-def train_forecast_model(product_id, warehouse_id, horizon=30):
-    query = """
-        SELECT date, demand FROM demand_history
-        WHERE product_id = ? AND warehouse_id = ?
-        ORDER BY date
+
+def _series_from_frame(df, end):
+    """Continuous daily series (missing day = 0 demand) from a [date, demand] frame, ending at `end`."""
+    df = df.copy()
+    df['date'] = pd.to_datetime(df['date'])
+    full = pd.date_range(df['date'].min(), max(df['date'].max(), pd.to_datetime(end)), freq='D')
+    s = df.groupby('date')['demand'].sum().astype(float).reindex(full, fill_value=0.0)
+    return s.rename_axis('date').reset_index()
+
+
+def load_daily_series(product_id, warehouse_id):
     """
-    df = execute_query(query, params=(product_id, warehouse_id))
-    if df.empty or len(df) < 30:
+    demand_history only has rows for days with orders. Lags/rolling windows must be
+    calendar-based, so reindex to a continuous daily series (missing day = 0 demand),
+    ending at the latest date in the whole table (not today, the data is historical).
+    """
+    df = execute_query(
+        "SELECT date, SUM(demand) AS demand FROM demand_history "
+        "WHERE product_id = ? AND warehouse_id = ? GROUP BY date ORDER BY date",
+        params=(str(product_id), str(warehouse_id)))
+    if df.empty:
+        return None
+    end = execute_query("SELECT MAX(date) AS mx FROM demand_history")['mx'].iloc[0]
+    df['date'] = pd.to_datetime(df['date'])
+    full = pd.date_range(df['date'].min(), max(df['date'].max(), pd.to_datetime(end)), freq='D')
+    s = df.set_index('date')['demand'].astype(float).reindex(full, fill_value=0.0)
+    return s.rename_axis('date').reset_index()
+
+
+def train_forecast_model(product_id, warehouse_id, horizon=30, series=None):
+    if series is None:
+        series = load_daily_series(product_id, warehouse_id)
+    if series is None or len(series) < 60 or (series['demand'] > 0).sum() < 10:
         return None, None, None
-    df = create_features(df)
+    t0 = series['date'].min()
+    df = create_features(series, t0=t0)
     df = add_lag_features(df)
-    df = df.dropna()
-    feature_cols = ['day_of_year', 'day_of_week', 'month', 'quarter', 'week_of_year',
-                    'is_weekend', 'sin_doy', 'cos_doy', 'sin_dow', 'cos_dow', 't',
-                    'lag_7', 'lag_14', 'lag_21', 'lag_28',
-                    'rolling_7_mean', 'rolling_14_mean', 'rolling_28_mean', 'rolling_7_std']
-    X = df[feature_cols]
+    df = df.dropna().reset_index(drop=True)
+    if len(df) < 40:
+        return None, None, None
+    X = df[FEATURE_COLS]
     y = df['demand']
     split = int(len(df) * 0.85)
-    X_train, X_test = X[:split], X[split:]
-    y_train, y_test = y[:split], y[split:]
-    model = Pipeline([
-        ('scaler', StandardScaler()),
-        ('regressor', Ridge(alpha=1.0))
-    ])
+    X_train, X_test = X.iloc[:split], X.iloc[split:]
+    y_train, y_test = y.iloc[:split], y.iloc[split:]
+    model = Pipeline([('scaler', StandardScaler()), ('regressor', Ridge(alpha=1.0))])
     model.fit(X_train, y_train)
-    preds = model.predict(X_test)
+    preds = np.maximum(model.predict(X_test), 0)
     mae = mean_absolute_error(y_test, preds)
     rmse = np.sqrt(mean_squared_error(y_test, preds))
 
-    # Baseline Model: Seasonal-Naive (Lag-7 seasonality per M5 benchmark specification)
-    # y_hat_t = y_{t-7}
+    # Seasonal-naive baseline: y_hat_t = y_{t-7}
     y_naive = X_test['lag_7'].values
     baseline_mae = float(mean_absolute_error(y_test, y_naive))
     baseline_rmse = float(np.sqrt(mean_squared_error(y_test, y_naive)))
@@ -82,86 +110,90 @@ def train_forecast_model(product_id, warehouse_id, horizon=30):
         'baseline_mae': round(baseline_mae, 2),
         'baseline_rmse': round(baseline_rmse, 2),
         'improvement_pct': improvement_pct,
-        'feature_cols': feature_cols
+        'resid_std': float(np.std(y_test.values - preds)),
+        't0': t0,
+        'feature_cols': FEATURE_COLS,
     }
 
-def generate_future_dates(last_date, horizon=30):
-    return pd.date_range(pd.to_datetime(last_date) + timedelta(days=1), periods=horizon, freq='D')
 
-def forecast_product_warehouse(product_id, warehouse_id, horizon=30):
-    model, df, metrics = train_forecast_model(product_id, warehouse_id, horizon)
+def _forecast_from_model(model, df, metrics, product_id, warehouse_id, horizon):
+    last_date = pd.to_datetime(df['date'].max())
+    future_dates = pd.date_range(last_date + timedelta(days=1), periods=horizon, freq='D')
+    fut = create_features(pd.DataFrame({'date': future_dates}), t0=metrics['t0'])
+    static = fut[[c for c in FEATURE_COLS if not (c.startswith('lag_') or c.startswith('rolling_'))]]
+    col_idx = {c: i for i, c in enumerate(FEATURE_COLS)}
+    X = np.zeros((horizon, len(FEATURE_COLS)))
+    for c in static.columns:
+        X[:, col_idx[c]] = static[c].values.astype(float)
+    hist = list(df['demand'].astype(float).values)
+    std = max(metrics['resid_std'], 1e-6)
+    preds = np.zeros(horizon)
+    for i in range(horizon):
+        for lag in (7, 14, 21, 28):
+            X[i, col_idx[f'lag_{lag}']] = hist[-lag]
+        X[i, col_idx['rolling_7_mean']] = np.mean(hist[-7:])
+        X[i, col_idx['rolling_14_mean']] = np.mean(hist[-14:])
+        X[i, col_idx['rolling_28_mean']] = np.mean(hist[-28:])
+        X[i, col_idx['rolling_7_std']] = np.std(hist[-7:], ddof=1)
+        p = max(float(model.predict(pd.DataFrame(X[i:i + 1], columns=FEATURE_COLS))[0]), 0.0)
+        preds[i] = p
+        hist.append(p)
+    now = datetime.now().isoformat()
+    return pd.DataFrame({
+        'product_id': product_id, 'warehouse_id': warehouse_id,
+        'forecast_date': [d.date().isoformat() for d in future_dates],
+        'predicted_demand': np.round(preds, 2),
+        'lower_bound': np.round(np.maximum(0.0, preds - 1.96 * std), 2),
+        'upper_bound': np.round(preds + 1.96 * std, 2),
+        'created_at': now,
+    })
+
+
+def forecast_product_warehouse(product_id, warehouse_id, horizon=30, series=None):
+    model, df, metrics = train_forecast_model(product_id, warehouse_id, horizon, series=series)
     if model is None:
         return None
-    last_row = df.sort_values('date').tail(1).iloc[0]
-    last_date = pd.to_datetime(last_row['date'])
-    future_dates = generate_future_dates(last_date, horizon)
-    future_df = pd.DataFrame({'date': future_dates})
-    future_df = create_features(future_df)
-    future_df['t'] = (future_df['date'] - df['date'].min()).dt.days
-    last_demand_vals = df.sort_values('date')['demand'].values
-    n = len(last_demand_vals)
-    for i, row_idx in enumerate(future_df.index):
-        for lag in [7, 14, 21, 28]:
-            hist_idx = n - lag + i
-            # clamp to valid range
-            hist_idx = max(0, min(hist_idx, n - 1))
-            future_df.loc[row_idx, f'lag_{lag}'] = last_demand_vals[hist_idx]
-        future_df.loc[row_idx, 'rolling_7_mean'] = float(np.mean(last_demand_vals[max(0, n-7):]))
-        future_df.loc[row_idx, 'rolling_14_mean'] = float(np.mean(last_demand_vals[max(0, n-14):]))
-        future_df.loc[row_idx, 'rolling_28_mean'] = float(np.mean(last_demand_vals[max(0, n-28):]))
-        future_df.loc[row_idx, 'rolling_7_std'] = float(np.std(last_demand_vals[max(0, n-7):]) + 1e-6)
-    feature_cols = metrics['feature_cols']
-    future_df_clean = future_df[feature_cols].bfill().ffill().fillna(0)
-    predictions = model.predict(future_df_clean)
-    predictions = np.maximum(predictions, 0)
-    std = metrics['mae'] * 0.5
-    results = []
-    for i, (date, pred) in enumerate(zip(future_dates, predictions)):
-        results.append({
-            'product_id': product_id,
-            'warehouse_id': warehouse_id,
-            'forecast_date': date.date(),
-            'predicted_demand': round(float(pred), 2),
-            'lower_bound': round(max(0, float(pred) - 1.96 * std), 2),
-            'upper_bound': round(float(pred) + 1.96 * std, 2),
-            'created_at': datetime.now().isoformat()
-        })
-    return pd.DataFrame(results)
+    return _forecast_from_model(model, df, metrics, product_id, warehouse_id, horizon)
+
 
 def forecast_with_metrics(product_id, warehouse_id, horizon=30):
-    """Return both forecast DataFrame and model comparison metrics (Baseline vs Ridge)."""
+    """Return (forecast DataFrame, metrics dict) - Baseline vs Ridge. Trains once."""
     model, df, metrics = train_forecast_model(product_id, warehouse_id, horizon)
     if model is None:
         return None, None
-    f_df = forecast_product_warehouse(product_id, warehouse_id, horizon)
-    return f_df, metrics
+    return _forecast_from_model(model, df, metrics, product_id, warehouse_id, horizon), metrics
+
 
 def run_all_forecasts(horizon=30, limit=None):
+    """Forecast every product x warehouse that has demand history (limit = top-N products by volume)."""
     print('Running demand forecasts...')
-    products_q = "SELECT product_id, COUNT(*) as cnt FROM demand_history GROUP BY product_id ORDER BY cnt DESC"
-    warehouses_q = "SELECT DISTINCT warehouse_id FROM demand_history"
-    products = execute_query(products_q)['product_id'].tolist()
-    warehouses = execute_query(warehouses_q)['warehouse_id'].tolist()
-    if limit:
-        products = products[:limit]
-    all_forecasts = []
-    total = len(products) * len(warehouses)
-    count = 0
-    for pid in products:
-        for wid in warehouses:
-            count += 1
-            if count % 20 == 0:
-                print(f'  Forecasting {count}/{total}...')
-            result = forecast_product_warehouse(pid, wid, horizon)
-            if result is not None:
-                all_forecasts.append(result)
-    if all_forecasts:
-        all_df = pd.concat(all_forecasts, ignore_index=True)
+    allh = execute_query("SELECT product_id, warehouse_id, date, demand FROM demand_history")
+    if allh.empty:
+        print('  -> demand_history is empty')
+        return pd.DataFrame()
+    allh['product_id'] = allh['product_id'].astype(str)
+    allh['warehouse_id'] = allh['warehouse_id'].astype(str)
+    end = pd.to_datetime(allh['date']).max()
+    vol = allh.groupby('product_id')['demand'].sum().sort_values(ascending=False)
+    keep = set(vol.index[:limit]) if limit else set(vol.index)
+    allh = allh[allh['product_id'].isin(keep)]
+    groups = list(allh.groupby(['product_id', 'warehouse_id']))
+    out, total = [], len(groups)
+    for n, ((pid, wid), g) in enumerate(groups, 1):
+        if n % 100 == 0:
+            print(f'  Forecasting {n}/{total}...')
+        res = forecast_product_warehouse(pid, wid, horizon, series=_series_from_frame(g[['date', 'demand']], end))
+        if res is not None:
+            out.append(res)
+    if out:
+        all_df = pd.concat(out, ignore_index=True)
         execute_write("DELETE FROM forecasts", ())
         bulk_insert(all_df, 'forecasts', if_exists='append')
-        print(f'  -> {len(all_df):,} forecast records saved')
+        print(f'  -> {len(all_df):,} forecast records saved for {len(out):,} of {total:,} locations')
         return all_df
+    print('  -> no product/warehouse pair had enough demand history')
     return pd.DataFrame()
+
 
 def get_demand_forecast(product_id, warehouse_id):
     q = """
@@ -171,6 +203,7 @@ def get_demand_forecast(product_id, warehouse_id):
         ORDER BY forecast_date
     """
     return execute_query(q, params=(product_id, warehouse_id))
+
 
 if __name__ == '__main__':
     run_all_forecasts(horizon=30, limit=5)
