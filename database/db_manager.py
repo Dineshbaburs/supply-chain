@@ -38,8 +38,9 @@ def get_engine():
                 raise ValueError("DB2 credentials missing in .env  -  switching to local SQLite.")
             url = f"db2+ibm_db://{user}:{pwd}@{host}:{port}/{dbname}"
             engine = _ce(url)
+            from sqlalchemy import text as _text
             with engine.connect() as c:
-                c.execute("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+                c.execute(_text("SELECT 1 FROM SYSIBM.SYSDUMMY1"))
             print(f"[DB] Connected to IBM Db2  -  {host}:{port}/{dbname}")
             return engine
         except Exception as e:
@@ -131,7 +132,13 @@ CREATE TABLE IF NOT EXISTS inventory (
     warehouse_id TEXT,
     stock_level INTEGER,
     reserved_stock INTEGER,
-    last_updated TIMESTAMP
+    last_updated TIMESTAMP,
+    supplier_id TEXT,
+    lead_time_days REAL,
+    reorder_point INTEGER,
+    reorder_qty INTEGER,
+    lost_sales_units INTEGER DEFAULT 0,
+    stockout_days INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -170,6 +177,27 @@ CREATE TABLE IF NOT EXISTS shipments (
     estimated_arrival TIMESTAMP,
     actual_arrival TIMESTAMP,
     delay_days INTEGER DEFAULT 0
+);
+
+-- Replenishment purchase orders raised by the (s,Q) policy. Simulated: DataCo/Olist have no stock data.
+CREATE TABLE IF NOT EXISTS replenishment_orders (
+    po_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id TEXT,
+    warehouse_id TEXT,
+    supplier_id TEXT,
+    qty INTEGER,
+    order_date TEXT,
+    promised_arrival TEXT,
+    expected_arrival TEXT,
+    actual_arrival TEXT,
+    status TEXT
+);
+
+-- Key/value store for the streaming pipeline (simulated clock, counters).
+CREATE TABLE IF NOT EXISTS pipeline_state (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS alerts (
@@ -221,6 +249,7 @@ CREATE INDEX IF NOT EXISTS idx_shipments_oid ON shipments(order_id);
 CREATE INDEX IF NOT EXISTS idx_shipments_delay ON shipments(delay_days);
 CREATE INDEX IF NOT EXISTS idx_demand_pwd ON demand_history(product_id, warehouse_id, date);
 CREATE INDEX IF NOT EXISTS idx_inventory_pw ON inventory(product_id, warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_po_pw ON replenishment_orders(product_id, warehouse_id, status);
 CREATE INDEX IF NOT EXISTS idx_m5_item ON m5_forecasts(item_id, store_id);
 """
 
@@ -245,3 +274,4 @@ def init_db():
         print("Database initialized successfully.")
     except Exception as e:
         print(f"[DB] Init error: {e}")
+
