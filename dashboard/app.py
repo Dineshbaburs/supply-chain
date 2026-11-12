@@ -1448,6 +1448,7 @@ with T[5]:
                 textfont_color=IBM_WHITE
             ))
             fig_tp.update_layout(legend_title_text="Type",
+                                title="Active Alerts by Type",
                                 annotations=[dict(text=f"{len(all_al)}<br>alerts",
                                                  x=0.5, y=0.5, showarrow=False,
                                                  font_size=13, font_color=IBM_WHITE)])
