@@ -18,7 +18,7 @@ import random
 import sqlite3
 import pandas as pd
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime
 import shutil
 import zlib
 
@@ -27,7 +27,6 @@ sys.path.insert(0, BASE_DIR)
 
 from database.db_manager import init_db, bulk_insert, execute_write, DB_PATH, MODE
 from models.inventory_sim import simulate_inventory
-from pipeline.stream_engine import compute_status
 
 random.seed(42)
 np.random.seed(42)
@@ -76,6 +75,29 @@ WAREHOUSES = [
     {'warehouse_id': 'W11', 'warehouse_name': 'New York DC',      'region': 'East of USA',         'country': 'USA',         'capacity': 35000},
     {'warehouse_id': 'W12', 'warehouse_name': 'Dubai DC',         'region': 'Middle East & Africa','country': 'UAE',         'capacity': 25000},
 ]
+
+
+def compute_status(cancelled, expected_delivery, actual_ship, actual_delivery, delay_days, now):
+    """Derive the shared order/shipment lifecycle status at the given simulation time."""
+    cancelled = pd.Series(cancelled)
+    index = cancelled.index
+    now = pd.Timestamp(now)
+    expected = pd.Series(pd.to_datetime(expected_delivery, errors="coerce"), index=index)
+    shipped = pd.Series(pd.to_datetime(actual_ship, errors="coerce"), index=index)
+    delivered_at = pd.Series(pd.to_datetime(actual_delivery, errors="coerce"), index=index)
+    delays = pd.Series(pd.to_numeric(delay_days, errors="coerce"), index=index).fillna(0)
+    is_cancelled = cancelled.fillna(False).astype(bool)
+    is_delivered = delivered_at.notna() & delivered_at.le(now)
+    is_late = delays.gt(0) | (
+        expected.notna() & expected.lt(now) & ~is_delivered
+    )
+
+    status = pd.Series("Processing", index=index, dtype="object")
+    status.loc[shipped.notna() & shipped.le(now)] = "In Transit"
+    status.loc[is_late] = "Delayed"
+    status.loc[is_delivered & ~is_late] = "Delivered"
+    status.loc[is_cancelled] = "Cancelled"
+    return status
 
 
 def ingest_olist_suppliers():
@@ -371,7 +393,6 @@ def main():
     insert_or_raise(prod_df.drop(columns=['rp', 'rq']), 'products')
 
     # Stream events (orders + their shipment), strictly in date order
-    fmt = '%Y-%m-%d %H:%M:%S'
     ev = to_orders_table(stream, stream['order_date_dt'].min() - pd.Timedelta(days=1)) if len(stream) else pd.DataFrame()
     if len(stream):
         ev['status'] = 'Processing'

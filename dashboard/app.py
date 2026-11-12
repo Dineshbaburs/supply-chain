@@ -10,7 +10,7 @@ warnings.filterwarnings("ignore")
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
 
-from database.db_manager import execute_query
+from database.db_manager import execute_query, init_db
 from pipeline.analytics import (
     get_kpi_summary, get_shipment_status, get_demand_trends,
     get_lead_time_analysis, get_order_fulfillment_rate,
@@ -75,6 +75,12 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+@st.cache_resource
+def initialize_database():
+    init_db()
+
+initialize_database()
 
 #        IBM Carbon CSS                                                                                                                                                                                     
 st.markdown("""
@@ -826,6 +832,8 @@ with T[1]:
                     """, unsafe_allow_html=True)
         except Exception as e:
             st.info(f"Delay impact data not available: {e}")
+    else:
+        st.info("No inventory records are available for stockout-risk analysis. Run the ingestion pipeline to load inventory and demand history.")
 
 #   *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *  
 #  TAB 2  -  SHIPMENTS

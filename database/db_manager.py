@@ -73,7 +73,7 @@ def execute_query(query, params=None):
         return df
     except Exception as e:
         print(f"[DB] Query error: {e}")
-        return pd.DataFrame()
+        raise RuntimeError(f"Database query failed: {e}") from e
 
 def execute_write(query, params=()):
     """Run an INSERT/UPDATE/DELETE statement."""
@@ -84,6 +84,7 @@ def execute_write(query, params=()):
             conn.exec_driver_sql(query, p)
     except Exception as e:
         print(f"[DB] Write error: {e}\nQuery: {str(query)[:100]}")
+        raise RuntimeError(f"Database write failed: {e}") from e
 
 def bulk_insert(df, table_name, if_exists="append", chunksize=10000):
     """Bulk-insert a DataFrame (chunked for large datasets)."""
@@ -96,7 +97,7 @@ def bulk_insert(df, table_name, if_exists="append", chunksize=10000):
         return len(df)
     except Exception as e:
         print(f"[DB] Bulk insert error ({table_name}): {e}")
-        return 0
+        raise RuntimeError(f"Database insert failed for {table_name}: {e}") from e
 
 # -- Schema (DDL) --------------------------------------------------------------
 SCHEMA_SQL = """
@@ -269,9 +270,71 @@ def init_db():
                             pass
         else:
             conn = sqlite3.connect(DB_PATH)
-            conn.executescript(SCHEMA_SQL)
-            conn.close()
+            try:
+                conn.executescript(SCHEMA_SQL)
+                inventory_columns = {
+                    row[1] for row in conn.execute('PRAGMA table_info("inventory")')
+                }
+                additions = {
+                    "supplier_id": "TEXT",
+                    "lead_time_days": "REAL",
+                    "reorder_point": "INTEGER",
+                    "reorder_qty": "INTEGER",
+                    # These cannot be reconstructed for databases created before
+                    # the simulation tracked them, so legacy rows remain NULL.
+                    "lost_sales_units": "INTEGER",
+                    "stockout_days": "INTEGER",
+                }
+                for column, definition in additions.items():
+                    if column not in inventory_columns:
+                        conn.execute(f'ALTER TABLE inventory ADD COLUMN "{column}" {definition}')
+
+                # Restore inventory metadata only where it can be derived from
+                # existing order, supplier, and product records.
+                conn.execute("""
+                    UPDATE inventory
+                    SET supplier_id = (
+                        SELECT o.supplier_id
+                        FROM orders o
+                        WHERE o.product_id = inventory.product_id
+                          AND o.warehouse_id = inventory.warehouse_id
+                          AND o.supplier_id IS NOT NULL
+                        GROUP BY o.supplier_id
+                        ORDER BY COUNT(*) DESC, o.supplier_id
+                        LIMIT 1
+                    )
+                    WHERE supplier_id IS NULL
+                """)
+                conn.execute("""
+                    UPDATE inventory
+                    SET lead_time_days = (
+                        SELECT s.avg_lead_days
+                        FROM suppliers s
+                        WHERE s.supplier_id = inventory.supplier_id
+                    )
+                    WHERE lead_time_days IS NULL AND supplier_id IS NOT NULL
+                """)
+                conn.execute("""
+                    UPDATE inventory
+                    SET reorder_point = (
+                        SELECT p.reorder_point FROM products p
+                        WHERE p.product_id = inventory.product_id
+                    )
+                    WHERE reorder_point IS NULL
+                """)
+                conn.execute("""
+                    UPDATE inventory
+                    SET reorder_qty = (
+                        SELECT p.reorder_qty FROM products p
+                        WHERE p.product_id = inventory.product_id
+                    )
+                    WHERE reorder_qty IS NULL
+                """)
+                conn.commit()
+            finally:
+                conn.close()
         print("Database initialized successfully.")
     except Exception as e:
         print(f"[DB] Init error: {e}")
+        raise
 
