@@ -107,46 +107,129 @@ st.markdown("""
     letter-spacing: 0.08em;
     opacity: 0.75;
   }
-
-  /* Sidebar Selectbox Inputs */
+  /* Sidebar selectboxes */
   section[data-testid="stSidebar"] [data-baseweb="select"] > div {
-    background-color: rgba(128,128,128,0.08) !important;
-    border: 1px solid rgba(128,128,128,0.25) !important;
+    background-color: #FFFFFF !important;
+    border: 1px solid #D1D5DB !important;
     border-radius: 4px !important;
-    color: inherit !important;
+    color: #1F2937 !important;
   }
   section[data-testid="stSidebar"] [data-baseweb="select"] * {
-    color: inherit !important;
+    color: #1F2937 !important;
+  }
+  section[data-testid="stSidebar"] [data-testid="stSelectbox"] .react-aria-ComboBox [role="group"] {
+    background-color: #FFFFFF !important;
+    border: 1px solid #D1D5DB !important;
+    border-radius: 4px !important;
+  }
+  section[data-testid="stSidebar"] [data-testid="stSelectbox"] .react-aria-ComboBox input[role="combobox"] {
+    background-color: transparent !important;
+    border: 0 !important;
+    color: #1F2937 !important;
+  }
+  section[data-testid="stSidebar"] [data-testid="stSelectbox"] .react-aria-ComboBox input[role="combobox"]::placeholder {
+    color: #6B7280 !important;
+    opacity: 1;
+  }
+  section[data-testid="stSidebar"] [data-testid="stSelectbox"] .react-aria-ComboBox button,
+  section[data-testid="stSidebar"] [data-testid="stSelectbox"] .react-aria-ComboBox svg {
+    background-color: #FFFFFF !important;
+    color: #1F2937 !important;
+    fill: #1F2937 !important;
   }
 
-  /* Sidebar Date Range Input (Light & Dark Mode Adaptive) */
+  /* Sidebar date range */
   section[data-testid="stSidebar"] div[data-testid="stDateInput"] {
     background-color: transparent !important;
   }
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] div[data-baseweb="input"] {
-    background-color: rgba(128,128,128,0.08) !important;
-    border: 1px solid rgba(128,128,128,0.25) !important;
+  section[data-testid="stSidebar"] div[data-testid="stDateInput"] [data-baseweb="input"],
+  section[data-testid="stSidebar"] div[data-testid="stDateInput"] [data-testid="stDateInputField"] {
+    background-color: #FFFFFF !important;
+    border: 1px solid #D1D5DB !important;
     border-radius: 4px !important;
+    color: #1F2937 !important;
   }
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] div[data-baseweb="input"] * {
+  section[data-testid="stSidebar"] div[data-testid="stDateInput"] [data-baseweb="input"] *,
+  section[data-testid="stSidebar"] div[data-testid="stDateInput"] [data-testid="stDateInputField"] * {
     background-color: transparent !important;
+    color: #1F2937 !important;
   }
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] input {
-    background-color: transparent !important;
-    color: inherit !important;
+  section[data-testid="stSidebar"] div[data-testid="stDateInput"] input,
+  section[data-testid="stSidebar"] div[data-testid="stDateInput"] [data-testid="hidden-dateinput-container"] input {
+    color: #1F2937 !important;
     font-family: 'IBM Plex Mono', monospace !important;
     font-size: 0.82rem !important;
-    border: none !important;
   }
-  section[data-testid="stSidebar"] div[data-testid="stDateInput"] svg {
-    fill: currentColor !important;
-    opacity: 0.7 !important;
+  section[data-testid="stSidebar"] [data-testid="stDateInputCalendarButton"] {
+    background-color: #FFFFFF !important;
+    color: #1F2937 !important;
+  }
+  section[data-testid="stSidebar"] [data-testid="stDateInput"] svg {
+    fill: #1F2937 !important;
+    color: #1F2937 !important;
   }
 
-  /* BaseWeb Popovers / Dropdowns */
-  div[data-baseweb="popover"] {
+  /* Dropdown menus */
+  [role="listbox"] {
+    background-color: #FFFFFF !important;
+  }
+  [role="option"] {
+    background-color: #FFFFFF !important;
+    color: #1F2937 !important;
+  }
+  [role="option"]:hover,
+  [role="option"][aria-selected="true"] {
+    background-color: #E5E7EB !important;
+    color: #1F2937 !important;
+  }
+  [data-baseweb="popover"] {
     border-radius: 4px !important;
     border: 1px solid rgba(128,128,128,0.25) !important;
+  }
+
+  /* Date-picker calendars */
+  [data-baseweb="calendar"] {
+    background-color: #FFFFFF !important;
+    color: #1F2937 !important;
+  }
+  [data-baseweb="calendar"] * {
+    color: #1F2937 !important;
+  }
+  [data-testid="stDateInputCalendar"] {
+    background-color: #FFFFFF !important;
+    border: 1px solid #D1D5DB !important;
+    color: #1F2937 !important;
+  }
+  [data-testid="stDateInputCalendar"] * {
+    color: #1F2937 !important;
+  }
+  [data-testid="stDateInputCalendar"] button,
+  [data-testid="stDateInputCalendar"] [role="button"] {
+    background-color: #FFFFFF !important;
+    color: #1F2937 !important;
+  }
+  [data-testid="stDateInputCalendar"] button:hover,
+  [data-testid="stDateInputCalendar"] [role="button"]:hover {
+    background-color: #E5E7EB !important;
+  }
+  [data-testid="stDateInputCalendar"] [role="button"][data-selected="true"] {
+    background-color: #0F62FE !important;
+    color: #FFFFFF !important;
+  }
+  section[data-testid="stSidebar"] [data-testid="stCheckbox"] input {
+    accent-color: #0F62FE;
+  }
+
+  @media (max-width: 640px) {
+    section[data-testid="stSidebar"] [data-baseweb="select"],
+    section[data-testid="stSidebar"] [data-testid="stSelectbox"],
+    section[data-testid="stSidebar"] [data-testid="stDateInput"],
+    section[data-testid="stSidebar"] [data-testid="stSlider"] {
+      width: 100% !important;
+    }
+    [role="listbox"] {
+      max-width: calc(100vw - 2rem) !important;
+    }
   }
 
   /* IBM Header Banner (Adaptive Blue Gradient) */
