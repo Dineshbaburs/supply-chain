@@ -1624,17 +1624,17 @@ with T[6]:
     # Executive header
     now_str = datetime.now().strftime("%B %d, %Y  -  %H:%M UTC+5:30")
     st.markdown(f"""
-    <div style="background:{IBM_GRAY_90};border:1px solid rgba(128,128,128,0.2);
+    <div style="background:rgba(128,128,128,0.08);border:1px solid rgba(128,128,128,0.2);
                 border-left:4px solid {IBM_BLUE};padding:20px 24px;margin-bottom:20px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;">
         <div>
-          <div style="font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;
+          <div style="font-size:0.65rem;color:inherit;opacity:0.75;text-transform:uppercase;
                       letter-spacing:0.1em;margin-bottom:6px;">IBM SUPPLY CHAIN INTELLIGENCE</div>
           <div style="font-size:1.4rem;font-weight:700;color:inherit;">Executive Summary Report</div>
-          <div style="font-size:0.78rem;color:{IBM_GRAY_60};margin-top:4px;font-family:'IBM Plex Mono',monospace;">{now_str}</div>
+          <div style="font-size:0.78rem;color:inherit;opacity:0.75;margin-top:4px;font-family:'IBM Plex Mono',monospace;">{now_str}</div>
         </div>
         <div style="text-align:right;">
-          <div style="font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;">CHAIN HEALTH</div>
+          <div style="font-size:0.65rem;color:inherit;opacity:0.75;text-transform:uppercase;letter-spacing:0.1em;">CHAIN HEALTH</div>
           <div style="font-size:2.2rem;font-weight:700;color:{health_color};font-family:'IBM Plex Mono',monospace;">{health:.0f}</div>
           <div style="font-size:0.75rem;color:{health_color};font-weight:600;">{health_label}</div>
         </div>
