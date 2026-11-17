@@ -704,14 +704,16 @@ with T[1]:
                 x=7,
                 line_dash="dash",
                 line_color=IBM_RED,
-                annotation_text="7-day critical"
+                annotation_text="7-day critical",
+                annotation_position="bottom right"
             )
 
             fig_r.add_vline(
                 x=14,
                 line_dash="dash",
                 line_color=IBM_ORANGE,
-                annotation_text="14-day warning"
+                annotation_text="14-day warning",
+                annotation_position="top right"
             )
 
             fig_r.add_hline(
