@@ -154,3 +154,4 @@ The pipeline runs in simulated‑time mode:
 ---
 
 *Document generated for the IBM SkillsBuild Capstone Evaluation.*
+
