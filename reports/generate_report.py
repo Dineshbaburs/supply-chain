@@ -67,6 +67,11 @@ tr:nth-child(even){{background:#f4f4f4}}
 .insight-box h4{{font-size:0.82rem;font-weight:600;margin-bottom:6px}}
 .insight-box p{{font-size:0.8rem;color:#525252;line-height:1.5}}
 .footer{{text-align:center;padding:24px;font-size:0.7rem;color:#6f6f6f;border-top:1px solid #c6c6c6;margin-top:40px}}
+@media print {{
+  .kpi-card, .insight-box, tr {{ page-break-inside: avoid; }}
+  .header {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+  body {{ font-size: 12px; }}
+}}
 </style></head><body>
 <div class="header">
   <div class="header-top">
