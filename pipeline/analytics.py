@@ -137,39 +137,37 @@ def get_shipment_analytics(product_id=None, warehouse_id=None, region=None,
         JOIN orders o ON s.order_id = o.order_id
         WHERE {where}
     """
-    kpi_df = execute_query(f"""
-        SELECT COUNT(*) AS total,
-               SUM(CASE WHEN s.status = 'Delivered' THEN 1 ELSE 0 END) AS delivered,
-               SUM(CASE WHEN s.status = 'In Transit' THEN 1 ELSE 0 END) AS in_transit,
-               SUM(CASE WHEN s.status = 'Delayed' THEN 1 ELSE 0 END) AS delayed,
-               AVG(CASE WHEN s.delay_days > 0 THEN CAST(s.delay_days AS FLOAT) END) AS avg_delay
+    df = execute_query(f"""
+        SELECT s.carrier, s.destination_region, s.status, s.delay_days
         {base_from}
     """, params=params)
-    row = kpi_df.iloc[0] if not kpi_df.empty else {}
+
+    if not df.empty:
+        total = len(df)
+        delivered = int((df["status"] == "Delivered").sum())
+        in_transit = int((df["status"] == "In Transit").sum())
+        delayed = int((df["status"] == "Delayed").sum())
+        pos_delays = df.loc[df["delay_days"] > 0, "delay_days"]
+        avg_delay = float(pos_delays.mean()) if not pos_delays.empty else 0.0
+
+        by_carrier = df.groupby(["carrier", "status"]).size().reset_index(name="count")
+        delays = df[df["delay_days"] > 0]
+        delay_hist = delays.groupby("delay_days").size().reset_index(name="count").sort_values("delay_days")
+        heatmap = df.groupby(["destination_region", "carrier"])["delay_days"].mean().reset_index()
+    else:
+        total = delivered = in_transit = delayed = 0
+        avg_delay = 0.0
+        by_carrier = pd.DataFrame(columns=["carrier", "status", "count"])
+        delay_hist = pd.DataFrame(columns=["delay_days", "count"])
+        heatmap = pd.DataFrame(columns=["destination_region", "carrier", "delay_days"])
+
     kpis = {
-        "total": int(row.get("total") or 0),
-        "delivered": int(row.get("delivered") or 0),
-        "in_transit": int(row.get("in_transit") or 0),
-        "delayed": int(row.get("delayed") or 0),
-        "avg_delay": float(row.get("avg_delay") or 0.0),
+        "total": total,
+        "delivered": delivered,
+        "in_transit": in_transit,
+        "delayed": delayed,
+        "avg_delay": avg_delay,
     }
-    by_carrier = execute_query(f"""
-        SELECT s.carrier, s.status, COUNT(*) AS count
-        {base_from}
-        GROUP BY s.carrier, s.status
-    """, params=params)
-    delay_hist = execute_query(f"""
-        SELECT s.delay_days, COUNT(*) AS count
-        {base_from} AND s.delay_days > 0
-        GROUP BY s.delay_days
-        ORDER BY s.delay_days
-    """, params=params)
-    heatmap = execute_query(f"""
-        SELECT s.destination_region, s.carrier,
-               AVG(CAST(s.delay_days AS FLOAT)) AS delay_days
-        {base_from}
-        GROUP BY s.destination_region, s.carrier
-    """, params=params)
     top_delayed = execute_query(f"""
         SELECT s.shipment_id, p.product_name, sup.supplier_name,
                s.destination_region, s.carrier, s.delay_days,

@@ -431,9 +431,12 @@ with st.sidebar:
         s = execute_query("SELECT supplier_id,supplier_name FROM suppliers ORDER BY supplier_name")
         r = execute_query("SELECT DISTINCT region FROM warehouses ORDER BY region")["region"].tolist()
         c = execute_query("SELECT DISTINCT category FROM products ORDER BY category")["category"].tolist()
-        return p, w, s, r, c
+        _mx = execute_query("SELECT MAX(order_date) as mx, MIN(order_date) as mn FROM orders")
+        _ed = pd.to_datetime(_mx["mx"].iloc[0]).date() if (not _mx.empty and _mx["mx"].iloc[0]) else datetime.now().date()
+        _sd = max(pd.to_datetime(_mx["mn"].iloc[0]).date(), _ed - timedelta(days=180)) if (not _mx.empty and _mx["mn"].iloc[0]) else _ed - timedelta(days=180)
+        return p, w, s, r, c, _sd, _ed
 
-    prod_df, wh_df, sup_df, regions, cats = load_opts()
+    prod_df, wh_df, sup_df, regions, cats, start_d, end_d = load_opts()
 
     st.markdown(f"<div style='font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:4px;'>Region</div>", unsafe_allow_html=True)
     sel_region = st.selectbox("Region", ["All"] + regions, label_visibility="collapsed")
@@ -459,9 +462,6 @@ with st.sidebar:
 
     st.markdown(f"<hr style='border-color:rgba(128,128,128,0.2);margin:16px 0;'>", unsafe_allow_html=True)
     st.markdown(f"<div style='font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:8px;'>Date Range</div>", unsafe_allow_html=True)
-    _mx = execute_query("SELECT MAX(order_date) as mx, MIN(order_date) as mn FROM orders")
-    end_d = pd.to_datetime(_mx["mx"].iloc[0]).date() if (not _mx.empty and _mx["mx"].iloc[0]) else datetime.now().date()
-    start_d = max(pd.to_datetime(_mx["mn"].iloc[0]).date(), end_d - timedelta(days=180)) if (not _mx.empty and _mx["mn"].iloc[0]) else end_d - timedelta(days=180)
     date_start = st.date_input("From", value=start_d, label_visibility="collapsed")
     date_end   = st.date_input("To",   value=end_d,   label_visibility="collapsed")
 
