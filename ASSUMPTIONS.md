@@ -29,7 +29,7 @@ The simulation (`models/inventory_sim.py`) uses a **continuous‑review
 | Parameter | Formula | Notes |
 |-----------|---------|-------|
 | **Reorder point** *s* | $s = \mu_L + 1.65\,\sigma\sqrt{L}$ | ≈ 95 % cycle‑service level |
-| **Order quantity** *Q* | $Q = 21 \times \mu_{\text{daily}}$ | 21 days of average demand |
+| **Order quantity** *Q* | $Q = \lceil 2 \times L \times \mu_{\text{daily}} \rceil$ | 2× lead-time days of average demand |
 | **Starting stock** | $s + Q$ | Buffer above the reorder point |
 
 Where:
@@ -128,7 +128,7 @@ This ensures consistent, reproducible mappings across pipeline runs.
 | `OVERDUE_EXPECTED_WAIT` | 3 | `models/stockout_risk.py` |
 | Service level (default) | 0.95 | `calculate_stockout_risk()` |
 | History window | 90 days | `calculate_stockout_risk()` |
-| Reorder quantity | 21 days of demand | `models/inventory_sim.py` |
+| Reorder quantity | 2× lead-time days of demand | `models/inventory_sim.py` |
 
 ---
 

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import execute_query, bulk_insert, execute_write
+from database.db_manager import execute_query, bulk_insert, execute_write, sql_date_offset
 
 ALERT_THRESHOLDS = {
     'low_stock_days': 7,
@@ -136,17 +136,17 @@ def generate_alerts(stockout_df=None):
         })
 
     # 4. Demand spike alerts
-    demand_q = """
+    demand_q = f"""
         SELECT d.product_id, d.warehouse_id, p.product_name, w.warehouse_name,
                AVG(d.demand) as recent_avg,
                (SELECT AVG(d2.demand) FROM demand_history d2
                 WHERE d2.product_id = d.product_id AND d2.warehouse_id = d.warehouse_id
-                AND d2.date < date((SELECT MAX(date) FROM demand_history), '-30 days')
-                AND d2.date >= date((SELECT MAX(date) FROM demand_history), '-90 days')) as baseline_avg
+                AND d2.date < {sql_date_offset("(SELECT MAX(date) FROM demand_history)", -30)}
+                AND d2.date >= {sql_date_offset("(SELECT MAX(date) FROM demand_history)", -90)}) as baseline_avg
         FROM demand_history d
         JOIN products p ON d.product_id = p.product_id
         JOIN warehouses w ON d.warehouse_id = w.warehouse_id
-        WHERE d.date >= date((SELECT MAX(date) FROM demand_history), '-14 days')
+        WHERE d.date >= {sql_date_offset("(SELECT MAX(date) FROM demand_history)", -14)}
         GROUP BY d.product_id, d.warehouse_id
     """
     demand_spikes = execute_query(demand_q)

@@ -24,6 +24,8 @@ ENV/
 *.db
 *.db-wal
 *.db-shm
+*.db.bak-wal
+*.db.bak-shm
 *.sqlite3
 
 # IDE

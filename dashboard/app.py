@@ -1237,9 +1237,9 @@ with T[3]:
             m5_series = execute_query("""
                 SELECT forecast_date, actual_demand, predicted_demand, baseline_demand, lower_bound, upper_bound, cat_id, dept_id
                 FROM m5_forecasts
-                WHERE item_id = :item_id AND store_id = :store_id
+                WHERE item_id = ? AND store_id = ?
                 ORDER BY forecast_date
-            """, {"item_id": sel_m5_item, "store_id": sel_m5_store})
+            """, (sel_m5_item, sel_m5_store))
 
             if not m5_series.empty:
                 m5_series["forecast_date"] = pd.to_datetime(m5_series["forecast_date"])

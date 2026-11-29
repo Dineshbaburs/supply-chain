@@ -13,7 +13,7 @@ import os
 import sys
 import pandas as pd
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from dotenv import load_dotenv
 
 # Load .env if present (silently skip if missing)
@@ -98,6 +98,40 @@ def bulk_insert(df, table_name, if_exists="append", chunksize=10000):
     except Exception as e:
         print(f"[DB] Bulk insert error ({table_name}): {e}")
         raise RuntimeError(f"Database insert failed for {table_name}: {e}") from e
+
+# -- Dialect-aware SQL helpers ------------------------------------------------
+def is_cloud():
+    """Return True when running against IBM Db2."""
+    return MODE == "cloud"
+
+def sql_date_offset(column, days):
+    """SQL expression: column ± N days (positive=future, negative=past).
+    SQLite: date(column, '-30 days')   Db2: column - 30 DAYS
+    """
+    if is_cloud():
+        return f"({column} {'+' if days >= 0 else '-'} {abs(days)} DAYS)"
+    sign = f"+{days}" if days >= 0 else str(days)
+    return f"date({column}, '{sign} days')"
+
+def sql_days_between(col_end, col_start):
+    """SQL expression: integer days between two date/timestamp columns.
+    SQLite: julianday(end) - julianday(start)   Db2: DAYS(end) - DAYS(start)
+    """
+    if is_cloud():
+        return f"(DAYS({col_end}) - DAYS({col_start}))"
+    return f"CAST(julianday({col_end}) - julianday({col_start}) AS INTEGER)"
+
+def sql_year_week(column):
+    """SQL expression: 'YYYY-WW' from a date/timestamp column.
+    SQLite: strftime('%Y-%W', col)   Db2: YEAR(col)||'-'||LPAD(WEEK(col),2,'0')
+    """
+    if is_cloud():
+        return f"(CHAR(YEAR({column})) || '-' || LPAD(CHAR(WEEK({column})), 2, '0'))"
+    return f"strftime('%Y-%W', {column})"
+
+def compute_date_offset(days):
+    """Return an ISO date string offset from today (Python-side, dialect-independent)."""
+    return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
 
 # -- Schema (DDL) --------------------------------------------------------------
 SCHEMA_SQL = """

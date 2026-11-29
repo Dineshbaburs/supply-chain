@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import execute_query, execute_write
+from database.db_manager import execute_query, execute_write, sql_date_offset, sql_days_between, sql_year_week
 
 def get_kpi_summary():
     """Get top-level KPIs for the dashboard header."""
@@ -25,7 +25,7 @@ def get_kpi_summary():
                SUM(CASE WHEN status='Delayed' THEN 1 ELSE 0 END) as delayed,
                SUM(CASE WHEN status='In Transit' THEN 1 ELSE 0 END) as in_transit,
                AVG(CASE WHEN status='Delayed' THEN delay_days ELSE NULL END) as avg_delay
-        FROM orders WHERE order_date >= date((SELECT MAX(order_date) FROM orders), '-30 days')
+        FROM orders WHERE order_date >= """ + sql_date_offset("(SELECT MAX(order_date) FROM orders)", -30) + """
     """
     ord_stats = execute_query(ord_q)
     kpis['total_orders_30d'] = int(ord_stats['total'].iloc[0] or 0)
@@ -173,8 +173,8 @@ def get_lead_time_analysis(supplier_id=None, region=None, start_date=None, end_d
     q = f"""
         SELECT o.order_id, o.supplier_id, sup.supplier_name, o.customer_region,
                o.order_date, o.expected_delivery_date, o.actual_delivery_date,
-               CAST(julianday(o.actual_delivery_date) - julianday(o.order_date) AS INTEGER) as actual_lead_days,
-               CAST(julianday(o.expected_delivery_date) - julianday(o.order_date) AS INTEGER) as expected_lead_days,
+               {sql_days_between('o.actual_delivery_date', 'o.order_date')} as actual_lead_days,
+               {sql_days_between('o.expected_delivery_date', 'o.order_date')} as expected_lead_days,
                o.delay_days, p.category, p.product_name
         FROM orders o
         JOIN suppliers sup ON o.supplier_id = sup.supplier_id
@@ -204,7 +204,7 @@ def get_order_fulfillment_rate(group_by='status', start_date=None, end_date=None
                 FROM orders o JOIN suppliers sup ON o.supplier_id=sup.supplier_id
                 WHERE {where} GROUP BY sup.supplier_name, o.status"""
     elif group_by == 'date':
-        q = f"""SELECT strftime('%Y-%W', order_date) as week, status, COUNT(*) as count
+        q = f"""SELECT {sql_year_week('order_date')} as week, status, COUNT(*) as count
                 FROM orders WHERE {where} GROUP BY week, status ORDER BY week"""
     else:
         q = f"SELECT status, COUNT(*) as count FROM orders WHERE {where} GROUP BY status"

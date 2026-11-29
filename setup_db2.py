@@ -77,8 +77,9 @@ def main():
 
     if mode == "cloud":
         print("\n[3/4] Loading data into IBM Db2...")
-        from database.db_manager import get_engine
+        from database.db_manager import get_engine, init_db, execute_write
         engine = get_engine()
+        init_db()  # Ensure tables and indexes exist first
         raw_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "raw")
         table_map = {
             "products.csv": "products",
@@ -96,7 +97,12 @@ def main():
                 continue
             df = pd.read_csv(fpath)
             df.columns = [c.lower().replace(" ", "_") for c in df.columns]
-            df.to_sql(table, engine, if_exists="replace", index=False,
+            # Truncate then append to preserve schema/PKs/indexes
+            try:
+                execute_write(f"DELETE FROM {table}", ())
+            except Exception:
+                pass  # Table may not exist yet; to_sql will create it
+            df.to_sql(table, engine, if_exists="append", index=False,
                       chunksize=5000, schema=schema)
             print(f"  Loaded {len(df):,} rows -> {schema + '.' if schema else ''}{table}")
     else:
