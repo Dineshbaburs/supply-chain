@@ -22,7 +22,7 @@ A real-time supply chain monitoring, predictive analytics, and forecasting solut
 
 ### Project Demo Video
 
-- **Watch the Walkthrough**: [Project Demo Video (Google Drive)](https://drive.google.com/file/d/1C9yNJ9sRzcfgMAJ8jIAiONL37xnBP1Tw/view?usp=drive_link)
+-  [Project Demo Video (Google Drive)](https://drive.google.com/file/d/1C9yNJ9sRzcfgMAJ8jIAiONL37xnBP1Tw/view?usp=drive_link)
 
 ---
 
