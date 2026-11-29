@@ -53,6 +53,20 @@ def get_engine():
                 raise ValueError("DB2 credentials missing in .env  -  switching to local SQLite.")
             url = f"db2+ibm_db://{user}:{pwd}@{host}:{port}/{dbname}"
             engine = _ce(url)
+            schema = os.getenv("DB2_SCHEMA", "").strip()
+            if schema:
+                import re
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
+                    raise ValueError(f"Invalid DB2_SCHEMA identifier: {schema!r}")
+
+                @sa.event.listens_for(engine, "connect")
+                def _set_db2_schema(dbapi_conn, _conn_record):
+                    cur = dbapi_conn.cursor()
+                    try:
+                        cur.execute(f"SET CURRENT SCHEMA {schema}")
+                    finally:
+                        cur.close()
+
             with engine.connect() as c:
                 c.execute(_text("SELECT 1 FROM SYSIBM.SYSDUMMY1"))
             print(f"[DB] Connected to IBM Db2  -  {host}:{port}/{dbname}")
@@ -157,6 +171,22 @@ def sql_limit(n):
 def compute_date_offset(days):
     """Return an ISO date string offset from today (Python-side, dialect-independent)."""
     return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+
+def get_effective_demand_end():
+    """Return latest active demand date, ignoring stray future rows far past the last order."""
+    mx = execute_query("SELECT MAX(date) AS mx FROM demand_history")
+    if mx.empty or mx["mx"].iloc[0] is None:
+        return None
+    max_dem = pd.to_datetime(mx["mx"].iloc[0]).normalize()
+    try:
+        ord_mx = execute_query("SELECT MAX(order_date) AS mx FROM orders")
+        if not ord_mx.empty and ord_mx["mx"].iloc[0] is not None:
+            max_ord = pd.to_datetime(ord_mx["mx"].iloc[0]).normalize()
+            if max_dem > max_ord + pd.Timedelta(days=60):
+                return max_ord
+    except Exception:
+        pass
+    return max_dem
 
 # -- Schema (DDL) --------------------------------------------------------------
 SCHEMA_SQL = """

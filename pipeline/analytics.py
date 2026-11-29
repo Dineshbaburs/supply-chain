@@ -153,7 +153,13 @@ def get_shipment_analytics(product_id=None, warehouse_id=None, region=None,
         by_carrier = df.groupby(["carrier", "status"]).size().reset_index(name="count")
         delays = df[df["delay_days"] > 0]
         delay_hist = delays.groupby("delay_days").size().reset_index(name="count").sort_values("delay_days")
-        heatmap = df.groupby(["destination_region", "carrier"])["delay_days"].mean().reset_index()
+        df["clean_delay"] = df["delay_days"].clip(lower=0)
+        heatmap = (
+            df.groupby(["destination_region", "carrier"])["clean_delay"]
+            .mean()
+            .reset_index()
+            .rename(columns={"clean_delay": "delay_days"})
+        )
     else:
         total = delivered = in_transit = delayed = 0
         avg_delay = 0.0
@@ -273,8 +279,9 @@ def get_order_fulfillment_rate(group_by='status', start_date=None, end_date=None
                 FROM orders o JOIN suppliers sup ON o.supplier_id=sup.supplier_id
                 WHERE {where} GROUP BY sup.supplier_name, o.status"""
     elif group_by == 'date':
-        q = f"""SELECT {sql_year_week('order_date')} as week, status, COUNT(*) as count
-                FROM orders WHERE {where} GROUP BY week, status ORDER BY week"""
+        yw = sql_year_week('order_date')
+        q = f"""SELECT {yw} as week, status, COUNT(*) as count
+                FROM orders WHERE {where} GROUP BY {yw}, status ORDER BY {yw}"""
     else:
         q = f"SELECT status, COUNT(*) as count FROM orders WHERE {where} GROUP BY status"
     return execute_query(q, params=tuple(params))
@@ -312,6 +319,8 @@ def get_warehouse_utilization():
         GROUP BY w.warehouse_id, w.warehouse_name, w.region, w.capacity
     """
     df = execute_query(q)
+    df['current_stock'] = df['current_stock'].fillna(0)
+    df['stock_value'] = df['stock_value'].fillna(0.0)
     df['utilization_pct'] = (df['current_stock'] / df['capacity'].clip(lower=1) * 100).round(1)
     return df
 

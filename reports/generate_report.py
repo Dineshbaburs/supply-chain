@@ -4,12 +4,28 @@ Report Generator - produces HTML insight summary reports
 """
 import sys, os
 import numpy as np
+import pandas as pd
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.db_manager import execute_query
 from pipeline.analytics import get_kpi_summary, get_supplier_performance
 from alerts.alert_system import get_active_alerts
 from models.stockout_risk import calculate_stockout_risk, estimate_delay_impact
+
+
+def _num(val, default=0.0):
+    """Coerce numeric values while guarding None/NaN/Inf for HTML formatting."""
+    if val is None or pd.isna(val):
+        return default
+    num = float(val)
+    return num if np.isfinite(num) else default
+
+
+def _txt(val, default=""):
+    """Coerce text fields while replacing None/NaN with a safe fallback."""
+    if val is None or pd.isna(val):
+        return default
+    return str(val)
 
 def generate_html_report(output_path=None):
     """Generate a full HTML insight summary report."""
@@ -27,9 +43,9 @@ def generate_html_report(output_path=None):
         delay_impact = None
     now = datetime.now().strftime("%B %d, %Y %H:%M")
     health = min(100, max(0,
-        kpis.get("on_time_rate", 75) * 0.5 +
-        max(0, 100 - kpis.get("critical_alerts", 0) * 5) * 0.3 +
-        max(0, 100 - kpis.get("avg_delay_days", 0) * 10) * 0.2))
+        _num(kpis.get("on_time_rate"), 75) * 0.5 +
+        max(0, 100 - _num(kpis.get("critical_alerts")) * 5) * 0.3 +
+        max(0, 100 - _num(kpis.get("avg_delay_days")) * 10) * 0.2))
     health_color = "#24a148" if health >= 75 else "#ff832b" if health >= 50 else "#da1e28"
     health_label = "GOOD" if health >= 75 else "AT RISK" if health >= 50 else "CRITICAL"
     alert_summary = alerts.groupby(["alert_type","severity"]).size().reset_index(name="count") if not alerts.empty else None
@@ -91,62 +107,64 @@ tr:nth-child(even){{background:#f4f4f4}}
 <div class="container">
 <div class="section-title">Key Performance Indicators</div>
 <div class="kpi-grid">
-  <div class="kpi-card"><div class="kpi-label">Inventory Value</div><div class="kpi-value blue">${kpis.get('inventory_value',0):,.0f}</div></div>
-  <div class="kpi-card"><div class="kpi-label">On-Time Delivery</div><div class="kpi-value {'green' if kpis.get('on_time_rate',0)>=85 else 'orange'}">{kpis.get('on_time_rate',0):.1f}%</div></div>
-  <div class="kpi-card"><div class="kpi-label">Active Alerts</div><div class="kpi-value {'red' if kpis.get('critical_alerts',0)>0 else 'orange'}">{kpis.get('active_alerts',0)}</div></div>
-  <div class="kpi-card"><div class="kpi-label">Avg Delay</div><div class="kpi-value {'red' if kpis.get('avg_delay_days',0)>5 else 'orange'}">{kpis.get('avg_delay_days',0):.1f} days</div></div>
-  <div class="kpi-card"><div class="kpi-label">Orders (Last 30d)</div><div class="kpi-value">{kpis.get('total_orders_30d',0):,}</div></div>
-  <div class="kpi-card"><div class="kpi-label">In Transit</div><div class="kpi-value blue">{kpis.get('in_transit',0):,}</div></div>
-  <div class="kpi-card"><div class="kpi-label">Critical Alerts</div><div class="kpi-value red">{kpis.get('critical_alerts',0)}</div></div>
-  <div class="kpi-card"><div class="kpi-label">Total Suppliers</div><div class="kpi-value">{kpis.get('total_suppliers',0)}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Inventory Value</div><div class="kpi-value blue">${_num(kpis.get('inventory_value')):,.0f}</div></div>
+  <div class="kpi-card"><div class="kpi-label">On-Time Delivery</div><div class="kpi-value {'green' if _num(kpis.get('on_time_rate'))>=85 else 'orange'}">{_num(kpis.get('on_time_rate')):.1f}%</div></div>
+  <div class="kpi-card"><div class="kpi-label">Active Alerts</div><div class="kpi-value {'red' if _num(kpis.get('critical_alerts'))>0 else 'orange'}">{int(_num(kpis.get('active_alerts')))}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Avg Delay</div><div class="kpi-value {'red' if _num(kpis.get('avg_delay_days'))>5 else 'orange'}">{_num(kpis.get('avg_delay_days')):.1f} days</div></div>
+  <div class="kpi-card"><div class="kpi-label">Orders (Last 30d)</div><div class="kpi-value">{int(_num(kpis.get('total_orders_30d'))):,}</div></div>
+  <div class="kpi-card"><div class="kpi-label">In Transit</div><div class="kpi-value blue">{int(_num(kpis.get('in_transit'))):,}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Critical Alerts</div><div class="kpi-value red">{int(_num(kpis.get('critical_alerts')))}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Total Suppliers</div><div class="kpi-value">{int(_num(kpis.get('total_suppliers')))}</div></div>
 </div>
 """
     html += '<div class="section-title">Alert Summary by Type</div>\n'
     if alert_summary is not None and not alert_summary.empty:
         html += '<table><thead><tr><th>Alert Type</th><th>Severity</th><th>Count</th></tr></thead><tbody>\n'
         for _, r in alert_summary.iterrows():
-            bc = f"badge-{r['severity'].lower()}"
-            html += f'<tr><td>{r["alert_type"]}</td><td><span class="badge {bc}">{r["severity"]}</span></td><td><strong>{r["count"]}</strong></td></tr>\n'
+            sev_txt = _txt(r.get("severity"), "LOW")
+            bc = f"badge-{sev_txt.lower()}"
+            html += f'<tr><td>{_txt(r.get("alert_type"))}</td><td><span class="badge {bc}">{sev_txt}</span></td><td><strong>{int(_num(r.get("count"))):,}</strong></td></tr>\n'
         html += '</tbody></table>\n'
     html += '<div class="section-title">Critical Stockout Risk Items  -  Immediate Action Required</div>\n'
     if critical_items is not None and not critical_items.empty:
         html += '<table><thead><tr><th>Product</th><th>Warehouse</th><th>Region</th><th>Stock Units</th><th>Days Left</th><th>Stockout Risk</th><th>Replenish Qty</th></tr></thead><tbody>\n'
         for _, r in critical_items.iterrows():
-            html += (f'<tr><td><strong>{r["product_name"]}</strong></td><td>{r["warehouse_name"]}</td>'
-                    f'<td>{r.get("region","")}</td>'
-                    f'<td style="color:#da1e28;font-weight:700">{int(r["stock_level"]):,}</td>'
-                    f'<td style="color:#da1e28;font-weight:700">{r["days_of_stock"]:.1f}</td>'
-                    f'<td style="color:#da1e28;font-weight:700">{r["stockout_probability"]*100:.0f}%</td>'
-                    f'<td style="color:#ff832b;font-weight:600">{int(r.get("replenishment_qty",0)):,}</td></tr>\n')
+            html += (f'<tr><td><strong>{_txt(r.get("product_name"))}</strong></td><td>{_txt(r.get("warehouse_name"))}</td>'
+                    f'<td>{_txt(r.get("region"))}</td>'
+                    f'<td style="color:#da1e28;font-weight:700">{int(_num(r.get("stock_level"))):,}</td>'
+                    f'<td style="color:#da1e28;font-weight:700">{_num(r.get("days_of_stock")):.1f}</td>'
+                    f'<td style="color:#da1e28;font-weight:700">{_num(r.get("stockout_probability"))*100:.0f}%</td>'
+                    f'<td style="color:#ff832b;font-weight:600">{int(_num(r.get("replenishment_qty"))):,}</td></tr>\n')
         html += '</tbody></table>\n'
     # Delay Impact Financial Summary (from estimate_delay_impact)
     if delay_impact is not None:
         di_df, di_summary = delay_impact
-        if di_summary and di_summary.get('total_orders', 0) > 0:
+        if di_summary and _num(di_summary.get('total_orders')) > 0:
             html += '<div class="section-title">Delay Impact — Financial Analysis</div>\n'
             html += '<div class="kpi-grid">\n'
             html += (f'<div class="kpi-card"><div class="kpi-label">Value at Risk</div>'
-                     f'<div class="kpi-value red">${di_summary.get("total_value_at_risk",0):,.0f}</div></div>\n')
+                     f'<div class="kpi-value red">${_num(di_summary.get("total_value_at_risk")):,.0f}</div></div>\n')
             html += (f'<div class="kpi-card"><div class="kpi-label">Holding Cost</div>'
-                     f'<div class="kpi-value orange">${di_summary.get("total_holding_cost",0):,.0f}</div></div>\n')
+                     f'<div class="kpi-value orange">${_num(di_summary.get("total_holding_cost")):,.0f}</div></div>\n')
             html += (f'<div class="kpi-card"><div class="kpi-label">Lost Margin</div>'
-                     f'<div class="kpi-value orange">${di_summary.get("total_lost_margin",0):,.0f}</div></div>\n')
+                     f'<div class="kpi-value orange">${_num(di_summary.get("total_lost_margin")):,.0f}</div></div>\n')
             html += (f'<div class="kpi-card"><div class="kpi-label">Total Financial Impact</div>'
-                     f'<div class="kpi-value red">${di_summary.get("total_financial_impact",0):,.0f}</div></div>\n')
+                     f'<div class="kpi-value red">${_num(di_summary.get("total_financial_impact")):,.0f}</div></div>\n')
             html += '</div>\n'
             html += (f'<p style="font-size:0.82rem;color:#525252;margin:8px 0 20px">'
-                     f'Based on {di_summary.get("total_orders",0):,} delayed orders with an '
-                     f'average delay of {di_summary.get("avg_delay_days",0):.1f} days.</p>\n')
+                     f'Based on {int(_num(di_summary.get("total_orders"))):,} delayed orders with an '
+                     f'average delay of {_num(di_summary.get("avg_delay_days")):.1f} days.</p>\n')
     html += '<div class="section-title">High-Risk Suppliers  -  Bottleneck Analysis</div>\n'
     if bottleneck_sup is not None and not bottleneck_sup.empty:
         html += '<table><thead><tr><th>Supplier</th><th>Country</th><th>Delay Rate</th><th>Avg Lead Days</th><th>Reliability Score</th><th>Action</th></tr></thead><tbody>\n'
         for _, r in bottleneck_sup.iterrows():
-            action = "IMMEDIATE REVIEW" if r['delay_rate']>30 else "Monitor Closely"
-            ac = "#da1e28" if r['delay_rate']>30 else "#ff832b"
-            html += (f'<tr><td><strong>{r["supplier_name"]}</strong></td><td>{r["country"]}</td>'
-                    f'<td style="color:#da1e28;font-weight:700">{r["delay_rate"]:.1f}%</td>'
-                    f'<td>{r["avg_lead_days"]:.1f}</td>'
-                    f'<td>{r["reliability_score"]:.2f}</td>'
+            delay_r = _num(r.get("delay_rate"))
+            action = "IMMEDIATE REVIEW" if delay_r > 30 else "Monitor Closely"
+            ac = "#da1e28" if delay_r > 30 else "#ff832b"
+            html += (f'<tr><td><strong>{_txt(r.get("supplier_name"))}</strong></td><td>{_txt(r.get("country"))}</td>'
+                    f'<td style="color:#da1e28;font-weight:700">{delay_r:.1f}%</td>'
+                    f'<td>{_num(r.get("avg_lead_days")):.1f}</td>'
+                    f'<td>{_num(r.get("reliability_score")):.2f}</td>'
                     f'<td style="color:{ac};font-weight:600">{action}</td></tr>\n')
         html += '</tbody></table>\n'
 
@@ -162,11 +180,11 @@ tr:nth-child(even){{background:#f4f4f4}}
             html += '<div class="section-title">M5 Walmart Benchmark Evaluation (Instruction #3: Baseline vs ML)</div>\n'
             html += '<table><thead><tr><th>Category</th><th>Department</th><th>Item ID</th><th>Baseline RMSE</th><th>Ridge ML RMSE</th><th>Accuracy Gain</th><th>Verdict</th></tr></thead><tbody>\n'
             for (c_id, d_id, i_id), g in m5_bench.groupby(["cat_id", "dept_id", "item_id"]):
-                b_r = np.sqrt(np.mean((g["actual_demand"] - g["baseline_demand"])**2))
-                m_r = np.sqrt(np.mean((g["actual_demand"] - g["predicted_demand"])**2))
-                gain = (1.0 - m_r / b_r) * 100 if b_r > 0 else 0
+                b_r = _num(np.sqrt(np.mean((g["actual_demand"] - g["baseline_demand"])**2)))
+                m_r = _num(np.sqrt(np.mean((g["actual_demand"] - g["predicted_demand"])**2)))
+                gain = (1.0 - m_r / b_r) * 100 if b_r > 0 else 0.0
                 gain_col = "#24a148" if gain > 0 else "#da1e28"
-                html += (f'<tr><td>{c_id}</td><td>{d_id}</td><td><strong>{i_id}</strong></td>'
+                html += (f'<tr><td>{_txt(c_id)}</td><td>{_txt(d_id)}</td><td><strong>{_txt(i_id)}</strong></td>'
                          f'<td>{b_r:.3f}</td><td>{m_r:.3f}</td>'
                          f'<td style="color:{gain_col};font-weight:700">{gain:+.1f}%</td>'
                          f'<td><span class="badge {"badge-low" if gain > 0 else "badge-high"}">{"Ridge ML Superior" if gain > 0 else "Baseline Parity"}</span></td></tr>\n')

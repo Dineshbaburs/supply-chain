@@ -465,8 +465,11 @@ with st.sidebar:
 
     st.markdown(f"<hr style='border-color:rgba(128,128,128,0.2);margin:16px 0;'>", unsafe_allow_html=True)
     st.markdown(f"<div style='font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:8px;'>Date Range</div>", unsafe_allow_html=True)
-    date_start = st.date_input("From", value=start_d, label_visibility="collapsed")
-    date_end   = st.date_input("To",   value=end_d,   label_visibility="collapsed")
+    date_start = st.date_input("From", value=start_d, label_visibility="collapsed") or start_d
+    date_end   = st.date_input("To",   value=end_d,   label_visibility="collapsed") or end_d
+    if date_start > date_end:
+        st.sidebar.warning("Start date is after end date; swapped range.")
+        date_start, date_end = date_end, date_start
 
     st.markdown(f"<hr style='border-color:rgba(128,128,128,0.2);margin:16px 0;'>", unsafe_allow_html=True)
     st.markdown(f"<div style='font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:8px;'>Live Pipeline</div>", unsafe_allow_html=True)
@@ -479,10 +482,14 @@ with st.sidebar:
     rate = st.slider("Replay speed (orders/sec)", 1, 100, 20, disabled=_running)
     pc1, pc2 = st.columns(2)
     if pc1.button("Start", disabled=_running):
-        _rp["proc"] = subprocess.Popen(
-            [sys.executable, os.path.join(BASE_DIR, "pipeline", "data_pipeline.py"), "--rate", str(rate)],
-            cwd=BASE_DIR)
-        st.rerun()
+        _stream_csv = os.path.join(BASE_DIR, "data", "raw", "stream_events.csv")
+        if not os.path.exists(_stream_csv):
+            st.sidebar.warning("Stream CSV not found (`data/raw/stream_events.csv`). Run `python setup.py` first.")
+        else:
+            _rp["proc"] = subprocess.Popen(
+                [sys.executable, os.path.join(BASE_DIR, "pipeline", "data_pipeline.py"), "--rate", str(rate)],
+                cwd=BASE_DIR)
+            st.rerun()
     if pc2.button("Stop", disabled=not _running):
         _rp["proc"].terminate()
         _rp["proc"] = None
@@ -670,16 +677,20 @@ with T[1]:
                 "stockout_probability",
                 ascending=False
             ).head(300)
+            scatter_df["size_metric"] = pd.to_numeric(
+                scatter_df["stock_level"], errors="coerce"
+            ).fillna(0).clip(lower=0)
 
             fig_r = px.scatter(
                 scatter_df,
                 x="days_of_stock",
                 y="stockout_probability",
                 color="risk_category",
-                size="stock_level",
+                size="size_metric",
                 hover_data=[
                     "product_name",
                     "warehouse_name",
+                    "stock_level",
                     "avg_daily_demand",
                     "category"
                 ],
@@ -688,7 +699,8 @@ with T[1]:
                     "days_of_stock": "Days of Stock",
                     "stockout_probability": "Stockout Probability",
                     "risk_category": "Risk Level",
-                    "stock_level": "Stock Units"
+                    "stock_level": "Stock Units",
+                    "size_metric": "Stock Units",
                 }
             )
 
@@ -977,13 +989,17 @@ with T[2]:
 
         st.markdown(f"<div class='ibm-section'>DELAY HEATMAP — REGION vs CARRIER</div>", unsafe_allow_html=True)
         hm = sa["heatmap"]
-        hp = hm.pivot(index="destination_region", columns="carrier", values="delay_days").fillna(0)
-        fig_hm = px.imshow(hp,
-                          color_continuous_scale=[[0,IBM_GREEN],[0.3,IBM_YELLOW],[0.6,IBM_ORANGE],[1,IBM_RED]],
-                          title="Average Delay Days: Region vs Carrier",
-                          labels=dict(color="Avg Delay (days)"))
-        fig_hm.update_traces(texttemplate="%{z:.1f}", textfont_color=IBM_WHITE)
-        st.plotly_chart(apply_ibm(fig_hm, 280), width='stretch')
+        if not hm.empty:
+            hp = hm.pivot(index="destination_region", columns="carrier", values="delay_days").fillna(0)
+            fig_hm = px.imshow(hp,
+                              aspect="auto",
+                              color_continuous_scale=[[0,IBM_GREEN],[0.3,IBM_YELLOW],[0.6,IBM_ORANGE],[1,IBM_RED]],
+                              title="Average Delay Days: Region vs Carrier",
+                              labels=dict(color="Avg Delay (days)"))
+            fig_hm.update_traces(texttemplate="%{z:.1f}", textfont_color=IBM_WHITE)
+            st.plotly_chart(apply_ibm(fig_hm, 280), width='stretch')
+        else:
+            st.info("No shipment delay heatmap data for the selected filters.")
 
         st.markdown(f"<div class='ibm-section'>LEAD TIME ANALYSIS</div>", unsafe_allow_html=True)
         @st.cache_data(ttl=120)
@@ -1061,10 +1077,11 @@ with T[3]:
             with col_r:
                 st.markdown(f"<div class='ibm-section'>STATISTICS</div>", unsafe_allow_html=True)
                 stats = ddf["demand"].describe()
+                std_val = 0.0 if pd.isna(stats["std"]) else stats["std"]
                 metrics = [
                     ("AVG DAILY",  f"{stats['mean']:.1f}"),
                     ("PEAK DAILY", f"{stats['max']:.0f}"),
-                    ("STD DEV",    f"{stats['std']:.1f}"),
+                    ("STD DEV",    f"{std_val:.1f}"),
                     ("TOTAL DAYS", str((ddf['date'].max()-ddf['date'].min()).days)),
                 ]
                 for lbl, val in metrics:
@@ -1082,6 +1099,7 @@ with T[3]:
             if not hm2f.empty:
                 hp3 = hm2f.pivot(index="category", columns="week", values="demand").fillna(0)
                 fig_hm3 = px.imshow(hp3,
+                                   aspect="auto",
                                    color_continuous_scale=[[0,"rgba(128,128,128,0.1)"],[0.5,IBM_BLUE],[1,IBM_CYAN]],
                                    title="Demand Intensity by Category",
                                    labels=dict(color="Units"))
@@ -1157,14 +1175,22 @@ with T[3]:
                 else:
                     st.info("Insufficient data for this combination. Select a product with more history.")
             else:
-                fc_n = execute_query("SELECT COUNT(*) as c FROM forecasts")["c"].iloc[0]
+                fc_conds, fc_params = ["1=1"], []
+                if sel_prod:
+                    fc_conds.append("product_id = ?")
+                    fc_params.append(str(sel_prod))
+                if sel_wh:
+                    fc_conds.append("warehouse_id = ?")
+                    fc_params.append(str(sel_wh))
+                fc_where = " AND ".join(fc_conds)
+                fc_n = execute_query(f"SELECT COUNT(*) as c FROM forecasts WHERE {fc_where}", params=tuple(fc_params))["c"].iloc[0]
                 if fc_n > 0:
-                    fc_agg = execute_query("""
+                    fc_agg = execute_query(f"""
                         SELECT forecast_date,
                                SUM(predicted_demand) as total_demand,
                                SUM(lower_bound) as lb, SUM(upper_bound) as ub
-                        FROM forecasts GROUP BY forecast_date ORDER BY forecast_date
-                    """)
+                        FROM forecasts WHERE {fc_where} GROUP BY forecast_date ORDER BY forecast_date
+                    """, params=tuple(fc_params))
                     if not fc_agg.empty:
                         fig_agg = go.Figure()
                         x_ci2 = pd.concat([fc_agg["forecast_date"], fc_agg["forecast_date"][::-1]])
@@ -1175,7 +1201,8 @@ with T[3]:
                         fig_agg.add_scatter(x=fc_agg["forecast_date"], y=fc_agg["total_demand"],
                                            name="Aggregate Forecast",
                                            line=dict(color=IBM_ORANGE, width=2))
-                        fig_agg.update_layout(title="30-Day Aggregate Demand Forecast (All Pre-computed Products)")
+                        _scope_lbl = "Filtered Selection" if (sel_prod or sel_wh) else "All Pre-computed Products"
+                        fig_agg.update_layout(title=f"30-Day Aggregate Demand Forecast ({_scope_lbl})")
                         st.plotly_chart(apply_ibm(fig_agg, 380), width='stretch')
 
                         # Methodology note
@@ -1244,15 +1271,18 @@ with T[3]:
                     filtered_items = filtered_items[filtered_items["cat_id"] == sel_m5_cat]
                 item_labels = filtered_items.apply(lambda r: f"{r['item_id']} | {r['cat_id']} ({r['dept_id']})", axis=1).tolist()
                 sel_m5_item_lbl = st.selectbox("M5 Item ID", item_labels, key="m5_sel_item")
-                sel_m5_item = sel_m5_item_lbl.split(" | ")[0] if sel_m5_item_lbl else filtered_items.iloc[0]["item_id"]
+                sel_m5_item = sel_m5_item_lbl.split(" | ")[0] if sel_m5_item_lbl else (filtered_items.iloc[0]["item_id"] if not filtered_items.empty else None)
 
-            # Load item forecast data
-            m5_series = execute_query("""
-                SELECT forecast_date, actual_demand, predicted_demand, baseline_demand, lower_bound, upper_bound, cat_id, dept_id
-                FROM m5_forecasts
-                WHERE item_id = ? AND store_id = ?
-                ORDER BY forecast_date
-            """, (sel_m5_item, sel_m5_store))
+            if not sel_m5_item:
+                st.info("No M5 benchmark items match the selected store and department.")
+                m5_series = pd.DataFrame()
+            else:
+                m5_series = execute_query("""
+                    SELECT forecast_date, actual_demand, predicted_demand, baseline_demand, lower_bound, upper_bound, cat_id, dept_id
+                    FROM m5_forecasts
+                    WHERE item_id = ? AND store_id = ?
+                    ORDER BY forecast_date
+                """, (sel_m5_item, sel_m5_store))
 
             if not m5_series.empty:
                 m5_series["forecast_date"] = pd.to_datetime(m5_series["forecast_date"])
@@ -1431,28 +1461,32 @@ with T[4]:
     sp, (bn_df, reg_df) = sup_data()
 
     if not sp.empty:
-        sf = sp if not sel_sup else sp[sp["supplier_id"] == sel_sup]
+        sf = (sp if not sel_sup else sp[sp["supplier_id"] == sel_sup]).copy()
 
         st.markdown(f"<div class='ibm-section'>SUPPLIER PERFORMANCE MATRIX</div>", unsafe_allow_html=True)
         col1, col2 = st.columns([3, 2])
         with col1:
-            fig_s = px.scatter(sf, x="on_time_rate", y="avg_lead_days",
-                              color="delay_rate", size="total_orders",
-                              hover_data=["supplier_name","country","reliability_score"],
-                              color_continuous_scale=[[0,IBM_GREEN],[0.5,IBM_YELLOW],[1,IBM_RED]],
-                              labels={"on_time_rate":"On-Time Rate (%)","avg_lead_days":"Avg Lead Time (days)",
-                                      "delay_rate":"Delay Rate (%)"},
-                              title="Supplier Quadrant — Performance vs Lead Time")
-            fig_s.add_vline(x=85, line_dash="dash", line_color=IBM_GREEN, line_width=1.2,
-                           annotation_text="85% OTR target", annotation_font_color=IBM_GREEN)
-            fig_s.add_hline(y=14, line_dash="dash", line_color=IBM_ORANGE, line_width=1.2,
-                           annotation_text="14-day LT target", annotation_font_color=IBM_ORANGE)
-            # Quadrant labels
-            fig_s.add_annotation(x=95, y=5,  text="    PREFERRED", showarrow=False,
-                                 font=dict(color=IBM_GREEN,  size=9))
-            fig_s.add_annotation(x=70, y=22, text="    AT RISK",   showarrow=False,
-                                 font=dict(color=IBM_RED,    size=9))
-            st.plotly_chart(apply_ibm(fig_s, 400), width='stretch')
+            if not sf.empty:
+                sf["order_size"] = pd.to_numeric(sf["total_orders"], errors="coerce").fillna(0).clip(lower=0)
+                fig_s = px.scatter(sf, x="on_time_rate", y="avg_lead_days",
+                                  color="delay_rate", size="order_size",
+                                  hover_data=["supplier_name","country","reliability_score","total_orders"],
+                                  color_continuous_scale=[[0,IBM_GREEN],[0.5,IBM_YELLOW],[1,IBM_RED]],
+                                  labels={"on_time_rate":"On-Time Rate (%)","avg_lead_days":"Avg Lead Time (days)",
+                                          "delay_rate":"Delay Rate (%)","order_size":"Total Orders"},
+                                  title="Supplier Quadrant — Performance vs Lead Time")
+                fig_s.add_vline(x=85, line_dash="dash", line_color=IBM_GREEN, line_width=1.2,
+                               annotation_text="85% OTR target", annotation_font_color=IBM_GREEN)
+                fig_s.add_hline(y=14, line_dash="dash", line_color=IBM_ORANGE, line_width=1.2,
+                               annotation_text="14-day LT target", annotation_font_color=IBM_ORANGE)
+                # Quadrant labels
+                fig_s.add_annotation(x=95, y=5,  text="    PREFERRED", showarrow=False,
+                                     font=dict(color=IBM_GREEN,  size=9))
+                fig_s.add_annotation(x=70, y=22, text="    AT RISK",   showarrow=False,
+                                     font=dict(color=IBM_RED,    size=9))
+                st.plotly_chart(apply_ibm(fig_s, 400), width='stretch')
+            else:
+                st.info("No supplier metrics available for the selected filter.")
 
         with col2:
             st.markdown(f"<div class='ibm-section'>BOTTLENECK SUPPLIERS</div>", unsafe_allow_html=True)
@@ -1585,8 +1619,10 @@ with T[5]:
                               "SHIPMENT_DELAY","SUPPLIER_DISRUPTION","DEMAND_SPIKE"])
 
     fa = all_al.copy()
-    if sev_f != "All": fa = fa[fa["severity"]==sev_f]
-    if type_f != "All": fa = fa[fa["alert_type"]==type_f]
+    if not fa.empty and sev_f != "All":
+        fa = fa[fa["severity"] == sev_f]
+    if not fa.empty and type_f != "All":
+        fa = fa[fa["alert_type"] == type_f]
 
     sev_icons = {"CRITICAL":"[!!!]","HIGH":"[!!]","MEDIUM":"[!]","LOW":"[i]"}
     sev_cols_map = {"CRITICAL":IBM_RED,"HIGH":IBM_ORANGE,"MEDIUM":IBM_YELLOW,"LOW":IBM_GREEN}
@@ -1595,6 +1631,7 @@ with T[5]:
     for _, row in fa.head(30).iterrows():
         sev = row["severity"]
         sc2 = sev_cols_map.get(sev, IBM_GRAY_60)
+        ts_lbl = str(row["created_at"])[:16] if pd.notna(row.get("created_at")) and row.get("created_at") else ""
         st.markdown(f"""
         <div class="alert-card alert-{sev}">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
@@ -1605,7 +1642,7 @@ with T[5]:
               <div style="margin-top:3px;">{row['message']}</div>
             </div>
             <div style="font-size:0.68rem;color:{IBM_GRAY_60};white-space:nowrap;font-family:'IBM Plex Mono',monospace;">
-              {row['created_at'][:16] if row['created_at'] else ''}
+              {ts_lbl}
             </div>
           </div>
         </div>

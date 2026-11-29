@@ -226,8 +226,8 @@ class StreamEngine:
             else:
                 execute_write(
                     """UPDATE orders SET status=?, actual_ship_date=?, actual_delivery_date=?, delay_days=?
-                       WHERE order_id=? AND product_id=?""",
-                    (status, actual_ship, actual_delivery, delay_days, order_id, product_id),
+                       WHERE id=?""",
+                    (status, actual_ship, actual_delivery, delay_days, int(prev["id"])),
                 )
                 self._orders_updated += 1
                 action = "UPD"

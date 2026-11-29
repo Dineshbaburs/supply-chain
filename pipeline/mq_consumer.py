@@ -33,6 +33,7 @@ class MQConsumer:
         self.pwd     = os.getenv("MQ_PASSWORD", "")
         self.queue   = os.getenv("MQ_QUEUE", "TEAM3.SUPPLYCHAIN")
         self.running = False
+        self._pymqi  = None
         self._q_obj  = None
         self._qmgr_obj = None
         self.engine = StreamEngine()
@@ -44,7 +45,9 @@ class MQConsumer:
             print("[MQ Consumer] MQ not configured  -  running in LOCAL simulation mode.")
             return False
         try:
-            import pymqi
+            import importlib
+            pymqi = importlib.import_module("pymqi")
+            self._pymqi = pymqi
             cd = pymqi.CD()
             cd.ChannelName    = self.channel.encode()
             cd.ConnectionName = f"{self.host}({self.port})".encode()
@@ -77,7 +80,8 @@ class MQConsumer:
 
     def consume_mq(self, max_messages=None, timeout_ms=1000):
         """Read messages from IBM MQ in a loop."""
-        import pymqi
+        import importlib
+        pymqi = self._pymqi or importlib.import_module("pymqi")
         self.running = True
         count = 0
         print(f"[MQ Consumer] Listening on queue: {self.queue}")

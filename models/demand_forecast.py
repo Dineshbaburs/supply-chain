@@ -11,7 +11,7 @@ import warnings
 warnings.filterwarnings('ignore')
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import execute_query, bulk_insert, execute_write
+from database.db_manager import execute_query, bulk_insert, execute_write, get_effective_demand_end
 
 FEATURE_COLS = ['day_of_year', 'day_of_week', 'month', 'quarter', 'week_of_year',
                 'is_weekend', 'sin_doy', 'cos_doy', 'sin_dow', 'cos_dow', 't',
@@ -67,7 +67,7 @@ def load_daily_series(product_id, warehouse_id):
     """
     demand_history only has rows for days with orders. Lags/rolling windows must be
     calendar-based, so reindex to a continuous daily series (missing day = 0 demand),
-    ending at the latest date in the whole table (not today, the data is historical).
+    ending at the active horizon date (bounded against stray future outlier rows).
     """
     df = execute_query(
         "SELECT date, SUM(demand) AS demand FROM demand_history "
@@ -75,9 +75,16 @@ def load_daily_series(product_id, warehouse_id):
         params=(str(product_id), str(warehouse_id)))
     if df.empty:
         return None
-    end = execute_query("SELECT MAX(date) AS mx FROM demand_history")['mx'].iloc[0]
+    end = get_effective_demand_end()
     df['date'] = pd.to_datetime(df['date'])
-    full = pd.date_range(df['date'].min(), max(df['date'].max(), pd.to_datetime(end)), freq='D')
+    if end is not None:
+        df = df[df['date'] <= end]
+        if df.empty:
+            return None
+        horizon_end = max(df['date'].max(), end)
+    else:
+        horizon_end = df['date'].max()
+    full = pd.date_range(df['date'].min(), horizon_end, freq='D')
     s = df.set_index('date')['demand'].astype(float).reindex(full, fill_value=0.0)
     return s.rename_axis('date').reset_index()
 
@@ -210,7 +217,15 @@ def run_all_forecasts(horizon=30, limit=None):
         return pd.DataFrame()
     allh['product_id'] = allh['product_id'].astype(str)
     allh['warehouse_id'] = allh['warehouse_id'].astype(str)
-    end = pd.to_datetime(allh['date']).max()
+    allh['date'] = pd.to_datetime(allh['date'])
+    end = get_effective_demand_end()
+    if end is not None:
+        allh = allh[allh['date'] <= end]
+    else:
+        end = allh['date'].max()
+    if allh.empty:
+        print('  -> no demand records within active horizon')
+        return pd.DataFrame()
     vol = allh.groupby('product_id')['demand'].sum().sort_values(ascending=False)
     keep = set(vol.index[:limit]) if limit else set(vol.index)
     allh = allh[allh['product_id'].isin(keep)]

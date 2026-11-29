@@ -29,7 +29,7 @@ import pandas as pd
 from scipy.stats import norm
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import execute_query
+from database.db_manager import execute_query, get_effective_demand_end
 
 LATE_MEAN_DAYS = 5.0   # average extra delay when a PO is late (matches inventory_sim: 2 + Poisson(4))
 LATE_VAR_DAYS = 4.0    # variance of that extra delay
@@ -84,14 +84,12 @@ def supplier_po_stats(window_days=None):
 
 
 def get_sim_date():
-    """Current simulated date: pipeline clock if the stream has started, else last demand date."""
+    """Current simulated date: pipeline clock if the stream has started, else bounded demand horizon."""
     st = execute_query("SELECT value FROM pipeline_state WHERE key='sim_date'")
     if not st.empty and st["value"].iloc[0]:
         return pd.to_datetime(st["value"].iloc[0]).normalize()
-    mx = execute_query("SELECT MAX(date) AS mx FROM demand_history")
-    if mx.empty or mx["mx"].iloc[0] is None:
-        return pd.Timestamp.today().normalize()
-    return pd.to_datetime(mx["mx"].iloc[0]).normalize()
+    end = get_effective_demand_end()
+    return end if end is not None else pd.Timestamp.today().normalize()
 
 
 def calculate_stockout_risk(lead_time_days=None, service_level=0.95, verbose=True, lead_time_scale=1.0):
@@ -272,7 +270,7 @@ def detect_supply_chain_bottlenecks():
         SELECT destination_region as customer_region,
                COUNT(*) as total_shipments,
                SUM(CASE WHEN status = 'Delayed' THEN 1 ELSE 0 END) as delayed,
-               AVG(delay_days) as avg_delay
+               AVG(CASE WHEN delay_days > 0 THEN delay_days ELSE 0 END) as avg_delay
         FROM shipments
         GROUP BY destination_region
     """
