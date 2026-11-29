@@ -46,7 +46,8 @@ reports/IBM_Supply_Chain_Report_*.html
 data/raw/*
 !data/raw/stream_events.csv
 
-# Large Kaggle Datasets (>100MB exceeds GitHub limits)
+# Kaggle Datasets requiring login / non-commercial terms (do not upload to public repos)
+Given_dataset/DS2/processed/*.csv
 Given_dataset/M5/
 
 

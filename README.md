@@ -54,10 +54,10 @@ In strict accordance with the project guidelines:
 |:---|:---|:---|:---|
 | **1** | **DataCo for shipment status & delays**: Compare actual against scheduled shipping days, regions, fulfillment. | Ingests **169,149 order lines** and **65,752 shipments**. Calculates delay days ($T_{\text{actual}} - T_{\text{scheduled}}$), status categorization (`Delivered`, `In Transit`, `Delayed`, `Cancelled`), carrier breakdown, and regional tracking across 23 global regions. | [`pipeline/analytics.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/pipeline/analytics.py)<br/>Tab 3 (`SHIPMENTS`) |
 | **2** | **Olist for lead-time analysis**: Purchase date vs. delivery date vs. estimated delivery & supplier performance. | Evaluates **1,864 qualified Olist sellers** from 112,650 order items: computes actual lead times ($T_{\text{delivered}} - T_{\text{purchased}}$), on-time delivery rate ($T_{\text{delivered}} \le T_{\text{estimated}}$), reliability score ($0.40-1.0$), and bottleneck scoring. | [`models/stockout_risk.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/models/stockout_risk.py)<br/>Tab 5 (`SUPPLIERS`) |
-| **3** | **M5 for demand forecasting**: Baseline (Seasonal-Naive) first, then better model. | Evaluates **Seasonal-Naive baseline (lag-7 persistence)** against **Ridge Regression ML** with Fourier seasonality, SNAP flags, and event indicators on an **85/15 chronological train/test split**. Precomputes 1,320 benchmark forecasts achieving **+29.3% accuracy improvement** over baseline. | [`models/m5_forecaster.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/models/m5_forecaster.py)<br/>Tab 4 (`DEMAND FORECAST`) |
+| **3** | **M5 for demand forecasting**: Baseline (Seasonal-Naive) first, then better model. | Evaluates **Seasonal-Naive baseline (lag-7 persistence)** against **Ridge Regression ML** with Fourier seasonality, SNAP flags, and event indicators on an **85/15 chronological train/test split**. Precomputes 1,320 benchmark forecasts achieving **+26.3% average RMSE improvement** over non-zero baselines (**+24.5%** across all 15 items). | [`models/m5_forecaster.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/models/m5_forecaster.py)<br/>Tab 4 (`DEMAND FORECAST`) |
 | **4** | **Simulate warehouse stock & inventory levels**: Document starting stock, replenishment rules, lead times. | Formulated in `data/ingest_real_data.py`: Starting stock based on 30-day moving average demand across 3 risk tiers (critical 15%, warning 15%, healthy 70%), continuous $(s, Q)$ replenishment policy, and supplier lead time variability across 1,416 SKU-locations. | [`data/ingest_real_data.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/data/ingest_real_data.py)<br/>Tab 2 (`INVENTORY & RISK`) |
 | **5** | **Real-time MQ stream in date order**: Replay orders chronologically through MQ, update Db2. | Replays CSV data sorted chronologically by `order_date` via IBM MQ queue (`pipeline/mq_publisher.py`), consumed and inserted into Db2/SQLite in real time (`pipeline/mq_consumer.py`). | [`pipeline/mq_publisher.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/pipeline/mq_publisher.py)<br/>[`pipeline/mq_consumer.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/pipeline/mq_consumer.py) |
-| **6** | **Stockout risk & high probability alerts**: Forecast demand over lead time vs. stock. | Evaluates $P(\text{Stockout}) = 1 - \Phi\left(\frac{\text{Stock} - \mu_L}{\sigma_L}\right)$. Generates 1,437 multi-level alerts: `STOCKOUT_CRITICAL` ($\ge 70\%$), `STOCKOUT_HIGH` ($\ge 40\%$), and `LOW_STOCK`. | [`models/stockout_risk.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/models/stockout_risk.py)<br/>Tab 6 (`ALERTS`) |
+| **6** | **Stockout risk & high probability alerts**: Forecast demand over lead time vs. stock. | Evaluates $P(\text{Stockout}) = 1 - \Phi\left(\frac{\text{Stock} - \mu_L}{\sigma_L}\right)$. Generates 890 active multi-tier operational alerts (`LOW_STOCK`, `SHIPMENT_DELAY`, `SUPPLIER_DISRUPTION`), plus threshold-triggered `STOCKOUT_CRITICAL` ($\ge 70\%$) and `STOCKOUT_HIGH` ($\ge 40\%$). | [`models/stockout_risk.py`](file:///C:/Users/rsddi/Desktop/OneDrive%20-%20CHRIST%20UNIVERSITY/IBM/IBM%20Project%20File/supply_chain/models/stockout_risk.py)<br/>Tab 6 (`ALERTS`) |
 
 ---
 
@@ -92,7 +92,7 @@ In strict accordance with the project guidelines:
                              │
                              ▼
                 ┌─────────────────────────┐
-                │ Alert Engine (1,437)    │
+                │ Alert Engine (890)      │
                 │ CRITICAL / HIGH / MED   │
                 └────────────┬────────────┘
                              │
@@ -119,8 +119,8 @@ supply_chain/
 │
 ├── Given_dataset/            # Authentic datasets provided for the project
 │   ├── DS1/processed/        # DataCo orders (169k), shipments (180k), products (118)
-│   ├── DS2/processed/        # Olist orders (99k), items (112k), sellers (3k)
-│   └── M5/                   # M5 Walmart cleaned calendar and sales train validation
+│   ├── DS2/processed/        # Local-only Olist CSVs (excluded from GitHub via .gitignore)
+│   └── M5/                   # Local-only M5 Walmart CSVs (excluded from GitHub via .gitignore)
 │
 ├── data/
 │   ├── ingest_real_data.py   # Primary ETL engine loading DataCo + Olist into relational SQL
@@ -179,10 +179,10 @@ This automatically:
 3. **Precomputes M5 Walmart Benchmarks (Instruction #3)**:
    - Ingests `cleaned_calendar.csv` and `cleaned_sales_train_validation.csv` (1,913 days).
    - Trains and evaluates Seasonal-Naive baseline vs. Ridge Regression ML across `FOODS`, `HOBBIES`, and `HOUSEHOLD`.
-   - Stores 1,320 benchmark forecast records in `m5_forecasts` table (+29.3% RMSE accuracy gain).
+   - Stores 1,320 benchmark forecast records in `m5_forecasts` table (+26.3% mean RMSE gain on active baselines; +24.5% across all 15 items).
 4. **Simulates Inventory State**: 1,416 SKU-warehouse pairs with continuous $(s, Q)$ review policy across 3 risk tiers (Critical 15%, Warning 15%, Healthy 70%).
 5. **Calculates Stockout Risk**: Evaluates Normal CDF probabilities across all 1,416 SKU-locations.
-6. **Generates Operational Alerts**: 1,437 multi-tier operational alerts stored in DB.
+6. **Generates Operational Alerts**: 890 multi-tier operational alerts stored in DB.
 7. **Exports Clean CSVs**: Ready in `data/raw/` for IBM MQ streaming replay.
 
 ### Step 3: Launch the Dashboard
@@ -287,7 +287,7 @@ Risk Categories:
 - **Train/Test Split Strategy**:
   - Evaluated on an **85% chronological training window** and **15% out-of-sample holdout test window** (last 60 days) to prevent lookahead bias.
 - **Benchmark Performance**:
-  - **Ridge Regression ML achieves a +29.3% average RMSE reduction** over the Seasonal-Naive baseline across `FOODS`, `HOBBIES`, and `HOUSEHOLD` items.
+  - **Ridge Regression ML achieves a +26.3% average RMSE reduction** across active-baseline items (+24.5% overall across all 15 items; up to +34.0%) over the Seasonal-Naive baseline across `FOODS`, `HOBBIES`, and `HOUSEHOLD`.
   - Predicts **28-day forward out-of-sample projection** with a 95% Confidence Interval ($\pm 1.96 \sigma$).
 
 ---
