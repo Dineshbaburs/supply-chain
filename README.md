@@ -20,6 +20,10 @@ A real-time supply chain monitoring, predictive analytics, and forecasting solut
 5. Krinitha R (Regn. No: 2460393)
 6. Alan R S (Regn. No: 2462504)
 
+### Project Demo Video
+
+- **Watch the Walkthrough**: [Project Demo Video (Google Drive)](https://drive.google.com/file/d/1C9yNJ9sRzcfgMAJ8jIAiONL37xnBP1Tw/view?usp=drive_link)
+
 ---
 
 ## 1. Compliance & Dataset Citations (Ground Rules)
