@@ -42,7 +42,8 @@ def get_mq_publisher():
         return _local_publish, None, None
 
     try:
-        import pymqi
+        import importlib
+        pymqi = importlib.import_module("pymqi")
         cd = pymqi.CD()
         cd.ChannelName       = channel.encode()
         cd.ConnectionName    = f"{host}({port})".encode()

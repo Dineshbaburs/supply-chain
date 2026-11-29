@@ -23,12 +23,27 @@ BASE_DIR   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH    = os.path.join(BASE_DIR, "data", "supply_chain.db")
 MODE       = os.getenv("DASHBOARD_MODE", "local").strip().lower()
 
+def _get_sqlalchemy():
+    """Load SQLAlchemy dynamically to maintain compatibility across all IDE language servers and interpreters."""
+    import importlib
+    try:
+        return importlib.import_module("sqlalchemy")
+    except (ImportError, ModuleNotFoundError) as err:
+        raise ImportError(
+            "SQLAlchemy is required for database engine operations. "
+            "Please ensure you have selected the Python 3.11 environment or run: pip install sqlalchemy"
+        ) from err
+
+
 # -- Engine factory ------------------------------------------------------------
 def get_engine():
     """Return a SQLAlchemy engine (Db2 in cloud mode, SQLite otherwise)."""
+    sa = _get_sqlalchemy()
+    _ce = sa.create_engine
+    _text = sa.text
+
     if MODE == "cloud":
         try:
-            from sqlalchemy import create_engine as _ce
             host   = os.getenv("DB2_HOST", "")
             port   = os.getenv("DB2_PORT", "50000")
             dbname = os.getenv("DB2_DATABASE", "")
@@ -38,7 +53,6 @@ def get_engine():
                 raise ValueError("DB2 credentials missing in .env  -  switching to local SQLite.")
             url = f"db2+ibm_db://{user}:{pwd}@{host}:{port}/{dbname}"
             engine = _ce(url)
-            from sqlalchemy import text as _text
             with engine.connect() as c:
                 c.execute(_text("SELECT 1 FROM SYSIBM.SYSDUMMY1"))
             print(f"[DB] Connected to IBM Db2  -  {host}:{port}/{dbname}")
@@ -46,7 +60,6 @@ def get_engine():
         except Exception as e:
             print(f"[DB] WARNING: Db2 connection failed ({e}). Falling back to SQLite.")
     # Default: SQLite
-    from sqlalchemy import create_engine as _ce
     engine = _ce(f"sqlite:///{DB_PATH}", connect_args={"check_same_thread": False})
     return engine
 
@@ -315,7 +328,7 @@ def init_db():
     """Initialize all tables (SQLite executescript; Db2 text execution)."""
     try:
         if is_cloud():
-            from sqlalchemy import text
+            sa = _get_sqlalchemy()
             engine = _get_engine()
             with engine.begin() as conn:
                 for stmt in SCHEMA_SQL.strip().split(";"):
@@ -326,7 +339,7 @@ def init_db():
                     if not clean_stmt:
                         continue
                     try:
-                        conn.execute(text(_to_db2_ddl(clean_stmt)))
+                        conn.execute(sa.text(_to_db2_ddl(clean_stmt)))
                     except Exception as e:
                         msg = str(e).lower()
                         if any(tok in msg for tok in ("already exists", "sql0601n", "42710", "already defined")):
