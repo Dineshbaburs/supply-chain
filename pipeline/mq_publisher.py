@@ -12,7 +12,7 @@ Requires .env with MQ_* credentials.
 Falls back to console print if MQ is unavailable (for local testing).
 """
 import os, sys, json, time, argparse
-from datetime import datetime
+from datetime import datetime, timezone
 import pandas as pd
 from dotenv import load_dotenv
 
@@ -115,12 +115,13 @@ def replay(csv_path, publish, rate_hz=1.0, loop=False, dataset_name=""):
     while True:
         iteration += 1
         for i, row in enumerate(df.to_dict(orient="records")):
-            row["_stream_ts"]   = datetime.utcnow().isoformat()
+            row["_stream_ts"]   = datetime.now(timezone.utc).isoformat()
             row["_dataset"]     = dataset_name
             row["_row_index"]   = i
             row["_iteration"]   = iteration
             publish(json.dumps(row, default=str))
-            time.sleep(1.0 / rate_hz)
+            if rate_hz > 0:
+                time.sleep(1.0 / rate_hz)
             if (i + 1) % 100 == 0:
                 print(f"[REPLAY] {i+1:,}/{total:,} rows sent (iteration {iteration})")
         print(f"[REPLAY] Iteration {iteration} complete.")

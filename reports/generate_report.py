@@ -119,6 +119,24 @@ tr:nth-child(even){{background:#f4f4f4}}
                     f'<td style="color:#da1e28;font-weight:700">{r["stockout_probability"]*100:.0f}%</td>'
                     f'<td style="color:#ff832b;font-weight:600">{int(r.get("replenishment_qty",0)):,}</td></tr>\n')
         html += '</tbody></table>\n'
+    # Delay Impact Financial Summary (from estimate_delay_impact)
+    if delay_impact is not None:
+        di_df, di_summary = delay_impact
+        if di_summary and di_summary.get('total_orders', 0) > 0:
+            html += '<div class="section-title">Delay Impact — Financial Analysis</div>\n'
+            html += '<div class="kpi-grid">\n'
+            html += (f'<div class="kpi-card"><div class="kpi-label">Value at Risk</div>'
+                     f'<div class="kpi-value red">${di_summary.get("total_value_at_risk",0):,.0f}</div></div>\n')
+            html += (f'<div class="kpi-card"><div class="kpi-label">Holding Cost</div>'
+                     f'<div class="kpi-value orange">${di_summary.get("total_holding_cost",0):,.0f}</div></div>\n')
+            html += (f'<div class="kpi-card"><div class="kpi-label">Lost Margin</div>'
+                     f'<div class="kpi-value orange">${di_summary.get("total_lost_margin",0):,.0f}</div></div>\n')
+            html += (f'<div class="kpi-card"><div class="kpi-label">Total Financial Impact</div>'
+                     f'<div class="kpi-value red">${di_summary.get("total_financial_impact",0):,.0f}</div></div>\n')
+            html += '</div>\n'
+            html += (f'<p style="font-size:0.82rem;color:#525252;margin:8px 0 20px">'
+                     f'Based on {di_summary.get("total_orders",0):,} delayed orders with an '
+                     f'average delay of {di_summary.get("avg_delay_days",0):.1f} days.</p>\n')
     html += '<div class="section-title">High-Risk Suppliers  -  Bottleneck Analysis</div>\n'
     if bottleneck_sup is not None and not bottleneck_sup.empty:
         html += '<table><thead><tr><th>Supplier</th><th>Country</th><th>Delay Rate</th><th>Avg Lead Days</th><th>Reliability Score</th><th>Action</th></tr></thead><tbody>\n'

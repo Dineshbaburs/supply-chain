@@ -135,7 +135,7 @@ def _forecast_from_model(model, df, metrics, product_id, warehouse_id, horizon):
         X[i, col_idx['rolling_14_mean']] = np.mean(hist[-14:])
         X[i, col_idx['rolling_28_mean']] = np.mean(hist[-28:])
         X[i, col_idx['rolling_7_std']] = np.std(hist[-7:], ddof=1)
-        p = max(float(model.predict(pd.DataFrame(X[i:i + 1], columns=FEATURE_COLS))[0]), 0.0)
+        p = max(float(model.predict(X[i:i + 1])[0]), 0.0)
         preds[i] = p
         hist.append(p)
     now = datetime.now().isoformat()

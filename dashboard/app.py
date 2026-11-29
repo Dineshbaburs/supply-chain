@@ -776,7 +776,7 @@ with T[1]:
                         x=0.5,
                         y=0.5,
                         font_size=14,
-                        font_color=IBM_WHITE,
+                        font_color=IBM_GRAY_60,
                         showarrow=False
                     )
                 ],
@@ -1071,7 +1071,7 @@ with T[3]:
             if not hm2f.empty:
                 hp3 = hm2f.pivot(index="category", columns="week", values="demand").fillna(0)
                 fig_hm3 = px.imshow(hp3,
-                                   color_continuous_scale=[[0,"#161616"],[0.5,IBM_BLUE],[1,IBM_CYAN]],
+                                   color_continuous_scale=[[0,"rgba(128,128,128,0.1)"],[0.5,IBM_BLUE],[1,IBM_CYAN]],
                                    title="Demand Intensity by Category",
                                    labels=dict(color="Units"))
                 fig_hm3.update_traces(texttemplate="%{z:.0f}", textfont_size=9)
@@ -1118,7 +1118,7 @@ with T[3]:
                               <div style="font-size:1.15rem;font-weight:700;color:inherit;font-family:'IBM Plex Mono',monospace;">
                                 MAE: {fc_metrics.get('baseline_mae',0):.2f} &nbsp;|&nbsp; RMSE: {fc_metrics.get('baseline_rmse',0):.2f}
                               </div>
-                              <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">Lag-7 Weekly Persistence Benchmark</div>
+                              <div style="font-size:0.75rem;color:inherit;opacity:0.6;margin-top:4px;">Lag-7 Weekly Persistence Benchmark</div>
                             </div>
                             """, unsafe_allow_html=True)
                         with m2:
@@ -1128,7 +1128,7 @@ with T[3]:
                               <div style="font-size:1.15rem;font-weight:700;color:{IBM_BLUE_LIGHT};font-family:'IBM Plex Mono',monospace;">
                                 MAE: {fc_metrics.get('mae',0):.2f} &nbsp;|&nbsp; RMSE: {fc_metrics.get('rmse',0):.2f}
                               </div>
-                              <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">Multi-lag + Calendar + Rolling Features</div>
+                              <div style="font-size:0.75rem;color:inherit;opacity:0.6;margin-top:4px;">Multi-lag + Calendar + Rolling Features</div>
                             </div>
                             """, unsafe_allow_html=True)
                         with m3:
@@ -1140,7 +1140,7 @@ with T[3]:
                               <div style="font-size:1.35rem;font-weight:700;color:{gain_color};font-family:'IBM Plex Mono',monospace;">
                                 {gain:+.1f}% ACCURACY
                               </div>
-                              <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">Error Reduction (RMSE improvement)</div>
+                              <div style="font-size:0.75rem;color:inherit;opacity:0.6;margin-top:4px;">Error Reduction (RMSE improvement)</div>
                             </div>
                             """, unsafe_allow_html=True)
                 else:
@@ -1170,7 +1170,7 @@ with T[3]:
                         # Methodology note
                         st.markdown(f"""<div class="insight-card">
                           <b style="color:{IBM_BLUE_LIGHT};">M5 FORECASTING BENCHMARK METHODOLOGY ACTIVE</b><br/>
-                          <span style="color:{IBM_GRAY_30};font-size:0.82rem;">
+                          <span style="color:inherit;opacity:0.6;font-size:0.82rem;">
                           Per company guidelines, models are evaluated starting with a <b>Seasonal-Naive baseline</b>
                           (lag-7 weekly persistence) and tested against a trained <b>Ridge Regression</b> model with seasonal Fourier terms,
                           rolling statistical windows, and lag vectors. Select a specific product and warehouse in the sidebar to view individual live comparisons!
@@ -1179,7 +1179,7 @@ with T[3]:
                 else:
                     st.markdown(f"""<div class="insight-card">
                       <b style="color:{IBM_BLUE_LIGHT};">SELECT A PRODUCT + WAREHOUSE</b><br/>
-                      <span style="color:{IBM_GRAY_30};font-size:0.82rem;">
+                      <span style="color:inherit;opacity:0.6;font-size:0.82rem;">
                       Use the sidebar filters to select a specific product and warehouse to generate
                       a live 30-day demand forecast with confidence intervals. Or run
                       <code>python setup.py</code> to pre-compute forecasts for all products.
@@ -1192,7 +1192,7 @@ with T[3]:
 
     else:
         st.markdown(f"""
-        <div style="background:{IBM_GRAY_90};border:1px solid rgba(128,128,128,0.2);border-left:4px solid {IBM_BLUE};padding:16px 20px;margin-bottom:20px;">
+        <div style="background:rgba(128,128,128,0.08);border:1px solid rgba(128,128,128,0.2);border-left:4px solid {IBM_BLUE};padding:16px 20px;margin-bottom:20px;">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;">
             <div>
               <div style="font-size:0.68rem;color:{IBM_BLUE_LIGHT};text-transform:uppercase;font-weight:700;letter-spacing:0.1em;">
@@ -1208,7 +1208,7 @@ with T[3]:
               </span>
             </div>
           </div>
-          <div style="font-size:0.8rem;color:{IBM_GRAY_30};margin-top:8px;line-height:1.5;">
+          <div style="font-size:0.8rem;color:inherit;opacity:0.6;margin-top:8px;line-height:1.5;">
             <b>Company Directive:</b> <i>"3. Use M5 to train and test the demand forecast (a baseline such as seasonal-naive first, then a better model)."</i><br/>
             Ingests daily sales unit velocity across 1,913 historical days from the authentic Walmart M5 competition dataset. Evaluates a <b>Seasonal-Naive baseline</b> (lag-7 weekly persistence) against an <b>Advanced ML model (Ridge Regression)</b> incorporating multi-lag vectors, 7-day rolling statistics, calendar events (SuperBowl, Thanksgiving, Easter), SNAP food stamp distribution cycles, and annual/weekly Fourier harmonics on an <b>85% chronological training / 15% out-of-sample holdout test split</b>.
           </div>
@@ -1266,7 +1266,7 @@ with T[3]:
                       <div style="font-size:1.15rem;font-weight:700;color:inherit;font-family:'IBM Plex Mono',monospace;">
                         RMSE: {base_rmse:.3f}
                       </div>
-                      <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">MAE: {base_mae:.3f} | Lag-7 Persistence</div>
+                      <div style="font-size:0.75rem;color:inherit;opacity:0.6;margin-top:4px;">MAE: {base_mae:.3f} | Lag-7 Persistence</div>
                     </div>
                     """, unsafe_allow_html=True)
                 with km2:
@@ -1276,7 +1276,7 @@ with T[3]:
                       <div style="font-size:1.15rem;font-weight:700;color:{IBM_BLUE_LIGHT};font-family:'IBM Plex Mono',monospace;">
                         RMSE: {ml_rmse:.3f}
                       </div>
-                      <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">MAE: {ml_mae:.3f} | Multi-Feature ML</div>
+                      <div style="font-size:0.75rem;color:inherit;opacity:0.6;margin-top:4px;">MAE: {ml_mae:.3f} | Multi-Feature ML</div>
                     </div>
                     """, unsafe_allow_html=True)
                 with km3:
@@ -1287,7 +1287,7 @@ with T[3]:
                       <div style="font-size:1.25rem;font-weight:700;color:{gain_color};font-family:'IBM Plex Mono',monospace;">
                         {imp_pct:+.1f}% ACCURACY
                       </div>
-                      <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">RMSE Error Reduction vs Baseline</div>
+                      <div style="font-size:0.75rem;color:inherit;opacity:0.6;margin-top:4px;">RMSE Error Reduction vs Baseline</div>
                     </div>
                     """, unsafe_allow_html=True)
                 with km4:
@@ -1297,7 +1297,7 @@ with T[3]:
                       <div style="font-size:1.15rem;font-weight:700;color:{IBM_CYAN};font-family:'IBM Plex Mono',monospace;">
                         85% / 15% SPLIT
                       </div>
-                      <div style="font-size:0.75rem;color:{IBM_GRAY_30};margin-top:4px;">60d Holdout Test + 28d Forecast</div>
+                      <div style="font-size:0.75rem;color:inherit;opacity:0.6;margin-top:4px;">60d Holdout Test + 28d Forecast</div>
                     </div>
                     """, unsafe_allow_html=True)
 
@@ -1385,7 +1385,7 @@ with T[3]:
                     st.markdown(f"""
                     <div class="insight-card">
                       <b style="color:{IBM_BLUE_LIGHT};">CALENDAR EVENTS & HOLIDAYS</b><br/>
-                      <span style="color:{IBM_GRAY_30};font-size:0.8rem;line-height:1.4;">
+                      <span style="color:inherit;opacity:0.6;font-size:0.8rem;line-height:1.4;">
                         Retail velocity spikes dramatically around key national events. The M5 pipeline extracts event indicators from <code>calendar.csv</code> (SuperBowl, Thanksgiving, Valentine's Day, Memorial Day, Easter) to capture non-linear demand shifts.
                       </span>
                     </div>
@@ -1394,7 +1394,7 @@ with T[3]:
                     st.markdown(f"""
                     <div class="insight-card">
                       <b style="color:{IBM_GREEN};">SNAP ASSISTANCE DISBURSEMENT</b><br/>
-                      <span style="color:{IBM_GRAY_30};font-size:0.8rem;line-height:1.4;">
+                      <span style="color:inherit;opacity:0.6;font-size:0.8rem;line-height:1.4;">
                         Supplemental Nutrition Assistance Program (SNAP) benefits in California (Store <code>CA_1</code>) disburse between days 1 and 10 of each month. The <code>snap_CA</code> feature enables the ML model to predict grocery volume spikes.
                       </span>
                     </div>
@@ -1403,7 +1403,7 @@ with T[3]:
                     st.markdown(f"""
                     <div class="insight-card">
                       <b style="color:{IBM_ORANGE};">FOURIER HARMONICS & LAGS</b><br/>
-                      <span style="color:{IBM_GRAY_30};font-size:0.8rem;line-height:1.4;">
+                      <span style="color:inherit;opacity:0.6;font-size:0.8rem;line-height:1.4;">
                         Continuous trigonometric Fourier sines and cosines capture annual (365.25d) and weekly (7d) seasonality. Combined with 7-day rolling means and multi-horizon lag vectors (t-1, t-7, t-14, t-28), Ridge ML is benchmarked against naive persistence on a chronological holdout (results shown above).
                       </span>
                     </div>
@@ -1544,7 +1544,7 @@ with T[5]:
                                 title="Active Alerts by Type",
                                 annotations=[dict(text=f"{len(all_al)}<br>alerts",
                                                  x=0.5, y=0.5, showarrow=False,
-                                                 font_size=13, font_color=IBM_WHITE)])
+                                                 font_size=13, font_color=IBM_GRAY_60)])
             st.plotly_chart(apply_ibm(fig_tp, 340), width='stretch')
 
         with col_bar:
@@ -1655,7 +1655,7 @@ with T[6]:
                 "axis": {"range": [0, 100], "tickcolor": IBM_GRAY_60,
                          "tickfont": {"color": IBM_GRAY_60, "size": 10}},
                 "bar":  {"color": health_color, "thickness": 0.25},
-                "bgcolor": IBM_GRAY_80,
+                "bgcolor": "rgba(128,128,128,0.15)",
                 "bordercolor": IBM_GRAY_70,
                 "steps": [
                     {"range": [0,  50], "color": "rgba(218,30,40,0.15)"},
@@ -1774,7 +1774,7 @@ each product x warehouse is assigned one Olist seller by a stable hash.
     st.markdown(f"<div class='ibm-section'>FULL INSIGHT REPORT (HTML)</div>", unsafe_allow_html=True)
     st.markdown(f"""<div class="insight-card" style="margin-bottom:12px;">
       <b style="color:{IBM_BLUE_LIGHT};">Generate Complete IBM Supply Chain Intelligence Report</b><br/>
-      <span style="color:{IBM_GRAY_30};font-size:0.82rem;">
+      <span style="color:inherit;opacity:0.6;font-size:0.82rem;">
       Produces a professional IBM-branded HTML report with KPIs, critical stockout items,
       alert summary, supplier bottleneck analysis, delay impact, and actionable recommendations.
       </span>

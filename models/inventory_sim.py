@@ -87,8 +87,12 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
             calendar, fill_value=0
         ).astype(int)
 
-        avg_demand = float(daily_demand.mean())
-        demand_std = float(daily_demand.std(ddof=0))
+        # Convert to numpy array for fast O(1) indexing in the daily loop
+        demand_arr = daily_demand.values
+        n_days = len(calendar)
+
+        avg_demand = float(demand_arr.mean())
+        demand_std = float(demand_arr.std(ddof=0))
 
         # Reorder policy
         safety_stock = int(np.ceil(1.65 * demand_std * np.sqrt(lead)))
@@ -105,7 +109,8 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
         stockout_days = 0
         open_orders = []
 
-        for day in calendar:
+        for day_idx in range(n_days):
+            day = calendar[day_idx]
 
             # Receive purchase orders arriving today
             arriving = [
@@ -119,8 +124,8 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
                 po["actual_arrival"] = day
                 open_orders.remove(po)
 
-            # Fulfil daily demand
-            requested = int(daily_demand.loc[day])
+            # Fulfil daily demand (numpy O(1) indexing instead of Series.loc)
+            requested = int(demand_arr[day_idx])
             fulfilled = min(stock, requested)
             lost = requested - fulfilled
 

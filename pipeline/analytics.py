@@ -114,7 +114,7 @@ def get_shipment_status(product_id=None, warehouse_id=None, region=None,
         JOIN products p ON o.product_id = p.product_id
         JOIN suppliers sup ON o.supplier_id = sup.supplier_id
         WHERE {where}
-        ORDER BY s.delay_days DESC, o.order_date DESC
+        ORDER BY o.order_date DESC
         LIMIT 500
     """
     return execute_query(q, params=tuple(params))
@@ -155,7 +155,7 @@ def get_demand_trends(product_id=None, warehouse_id=None, region=None,
     return df
 
 def get_lead_time_analysis(supplier_id=None, region=None, start_date=None, end_date=None):
-    conditions = ["o.status = 'Delivered'"]
+    conditions = ["o.actual_delivery_date IS NOT NULL AND o.status IN ('Delivered', 'Delayed')"]
     params = []
     if supplier_id:
         conditions.append("o.supplier_id = ?")

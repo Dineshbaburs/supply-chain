@@ -107,7 +107,7 @@ class MQConsumer:
         from pipeline.data_pipeline import simulate_pipeline_tick
         self.running = True
         elapsed = 0
-        interval = 1.0 / rate_hz
+        interval = 1.0 / rate_hz if rate_hz > 0 else 0
         print(f"[LOCAL Consumer] Simulating {rate_hz} msg/sec for {duration_seconds}s")
         while self.running and elapsed < duration_seconds:
             changes = simulate_pipeline_tick(batch=1)

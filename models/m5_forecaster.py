@@ -23,7 +23,7 @@ sys.path.insert(0, BASE_DIR)
 
 from database.db_manager import bulk_insert, execute_write
 
-M5_DIR = os.path.join(BASE_DIR, "Given_dataset", "cleaned_data")
+M5_DIR = os.path.join(BASE_DIR, "Given_dataset", "M5")
 
 CAL_PATH = os.path.join(M5_DIR, "cleaned_calendar.csv")
 

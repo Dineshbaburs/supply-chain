@@ -143,7 +143,7 @@ def generate_shipments(orders_df):
     for _, row in orders_df.iterrows():
         if row['status'] not in ['Processing', 'Cancelled']:
             records.append({
-                'shipment_id': f'SHP{row["order_id"][3:]}',
+                'shipment_id': f'SHIP{row["order_id"][3:]}',
                 'order_id': row['order_id'],
                 'carrier': random.choice(CARRIERS),
                 'origin_warehouse': row['warehouse_id'],
@@ -195,12 +195,24 @@ def generate_inventory(demand_df):
             stock = int(avg * random.uniform(2, 6))
         else:
             stock = int(avg * random.uniform(6, 25))
+        # Choose a random supplier for this product
+        supplier = random.choice(SUPPLIERS)
+        lead_time = supplier['avg_lead_days']
+        # (s,Q) reorder policy: ROP = avg * lead_time, Q = avg * lead_time * 2
+        reorder_point = max(1, int(avg * lead_time))
+        reorder_qty = max(1, int(avg * lead_time * 2))
         records.append({
             'product_id': row['product_id'],
             'warehouse_id': row['warehouse_id'],
             'stock_level': max(0, stock),
             'reserved_stock': max(0, int(stock * random.uniform(0.05, 0.25))),
-            'last_updated': datetime.now().isoformat()
+            'last_updated': datetime.now().isoformat(),
+            'supplier_id': supplier['supplier_id'],
+            'lead_time_days': float(lead_time),
+            'reorder_point': reorder_point,
+            'reorder_qty': reorder_qty,
+            'lost_sales_units': 0,
+            'stockout_days': 0,
         })
     return pd.DataFrame(records)
 
