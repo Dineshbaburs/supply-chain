@@ -58,7 +58,7 @@ def simulate_pipeline_tick(batch=5):
     start = eng.processed
     changes = []
     for _, row in ev.iloc[start:start + batch].iterrows():
-        changes.append(eng.apply_event(row.to_dict()))
+        changes.append(eng.apply_event(row.to_dict(), advance_cursor_on_dup=True))
     return changes
 
 

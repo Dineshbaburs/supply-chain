@@ -76,10 +76,9 @@ def main():
     export_raw_csvs()
 
     if mode == "cloud":
-        print("\n[3/4] Loading data into IBM Db2...")
-        from database.db_manager import get_engine, init_db, execute_write
-        engine = get_engine()
-        init_db()  # Ensure tables and indexes exist first
+        print("\n[3/4] Verifying and syncing IBM Db2 tables...")
+        from database.db_manager import init_db, execute_query, bulk_insert
+        init_db()  # Ensure schema/PKs/indexes exist
         raw_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "raw")
         table_map = {
             "products.csv": "products",
@@ -90,21 +89,28 @@ def main():
             "suppliers.csv": "suppliers",
         }
         schema = os.getenv("DB2_SCHEMA", None)
+        schema_prefix = f"{schema}." if schema else ""
+        # Since [1/4] already writes all 9 ingested tables (including warehouses,
+        # replenishment_orders, pipeline_state) directly to Db2 when mode=cloud,
+        # only backfill from CSV if a table is unexpectedly empty.
         for fname, table in table_map.items():
+            cnt_df = execute_query(f"SELECT COUNT(*) AS cnt FROM {schema_prefix}{table}")
+            existing_rows = int(cnt_df["cnt"].iloc[0]) if not cnt_df.empty else 0
+            if existing_rows > 0:
+                print(f"  Verified {existing_rows:,} rows in {schema_prefix}{table}")
+                continue
             fpath = os.path.join(raw_dir, fname)
             if not os.path.exists(fpath):
                 print(f"  SKIP {fname} (not found)")
                 continue
             df = pd.read_csv(fpath)
             df.columns = [c.lower().replace(" ", "_") for c in df.columns]
-            # Truncate then append to preserve schema/PKs/indexes
-            try:
-                execute_write(f"DELETE FROM {table}", ())
-            except Exception:
-                pass  # Table may not exist yet; to_sql will create it
-            df.to_sql(table, engine, if_exists="append", index=False,
-                      chunksize=5000, schema=schema)
-            print(f"  Loaded {len(df):,} rows -> {schema + '.' if schema else ''}{table}")
+            bulk_insert(df, table, if_exists="append", chunksize=5000)
+            print(f"  Backfilled {len(df):,} rows -> {schema_prefix}{table}")
+        for aux_table in ("warehouses", "replenishment_orders", "pipeline_state"):
+            cnt_df = execute_query(f"SELECT COUNT(*) AS cnt FROM {schema_prefix}{aux_table}")
+            existing_rows = int(cnt_df["cnt"].iloc[0]) if not cnt_df.empty else 0
+            print(f"  Verified {existing_rows:,} rows in {schema_prefix}{aux_table}")
     else:
         print("\n[3/4] Skipping Db2 load (local mode).")
 

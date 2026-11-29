@@ -20,32 +20,38 @@ FEATURE_COLS = ['day_of_year', 'day_of_week', 'month', 'quarter', 'week_of_year'
 
 
 def create_features(df, date_col='date', t0=None):
-    df = df.copy()
-    df[date_col] = pd.to_datetime(df[date_col])
-    df['day_of_year'] = df[date_col].dt.dayofyear
-    df['day_of_week'] = df[date_col].dt.dayofweek
-    df['month'] = df[date_col].dt.month
-    df['quarter'] = df[date_col].dt.quarter
-    df['week_of_year'] = df[date_col].dt.isocalendar().week.astype(int)
-    df['is_weekend'] = (df['day_of_week'] >= 5).astype(int)
-    df['sin_doy'] = np.sin(2 * np.pi * df['day_of_year'] / 365)
-    df['cos_doy'] = np.cos(2 * np.pi * df['day_of_year'] / 365)
-    df['sin_dow'] = np.sin(2 * np.pi * df['day_of_week'] / 7)
-    df['cos_dow'] = np.cos(2 * np.pi * df['day_of_week'] / 7)
-    origin = pd.to_datetime(t0) if t0 is not None else df[date_col].min()
-    df['t'] = (df[date_col] - origin).dt.days
-    return df
+    dt = pd.to_datetime(df[date_col])
+    doy = dt.dt.dayofyear.to_numpy()
+    dow = dt.dt.dayofweek.to_numpy()
+    origin = pd.to_datetime(t0) if t0 is not None else dt.min()
+    feats = {
+        date_col: dt,
+        'day_of_year': doy,
+        'day_of_week': dow,
+        'month': dt.dt.month.to_numpy(),
+        'quarter': dt.dt.quarter.to_numpy(),
+        'week_of_year': dt.dt.isocalendar().week.to_numpy(dtype=int),
+        'is_weekend': (dow >= 5).astype(int),
+        'sin_doy': np.sin(2 * np.pi * doy / 365),
+        'cos_doy': np.cos(2 * np.pi * doy / 365),
+        'sin_dow': np.sin(2 * np.pi * dow / 7),
+        'cos_dow': np.cos(2 * np.pi * dow / 7),
+        't': (dt - origin).dt.days.to_numpy(),
+    }
+    other = {c: df[c].to_numpy() for c in df.columns if c != date_col}
+    return pd.DataFrame({**other, **feats}, index=df.index)
 
 
 def add_lag_features(df, target_col='demand', lags=(7, 14, 21, 28)):
-    df = df.sort_values('date').copy()
-    for lag in lags:
-        df[f'lag_{lag}'] = df[target_col].shift(lag)
-    df['rolling_7_mean'] = df[target_col].shift(1).rolling(7).mean()
-    df['rolling_14_mean'] = df[target_col].shift(1).rolling(14).mean()
-    df['rolling_28_mean'] = df[target_col].shift(1).rolling(28).mean()
-    df['rolling_7_std'] = df[target_col].shift(1).rolling(7).std()
-    return df
+    df = df.sort_values('date').reset_index(drop=True)
+    target = df[target_col]
+    shifted1 = target.shift(1)
+    lag_cols = {f'lag_{lag}': target.shift(lag).to_numpy() for lag in lags}
+    lag_cols['rolling_7_mean'] = shifted1.rolling(7).mean().to_numpy()
+    lag_cols['rolling_14_mean'] = shifted1.rolling(14).mean().to_numpy()
+    lag_cols['rolling_28_mean'] = shifted1.rolling(28).mean().to_numpy()
+    lag_cols['rolling_7_std'] = shifted1.rolling(7).std().to_numpy()
+    return pd.concat([df, pd.DataFrame(lag_cols, index=df.index)], axis=1)
 
 
 def _series_from_frame(df, end):
@@ -87,11 +93,12 @@ def train_forecast_model(product_id, warehouse_id, horizon=30, series=None):
     df = df.dropna().reset_index(drop=True)
     if len(df) < 40:
         return None, None, None
-    X = df[FEATURE_COLS]
-    y = df['demand']
+    lag7_idx = FEATURE_COLS.index('lag_7')
+    X = df[FEATURE_COLS].values
+    y = df['demand'].values
     split = int(len(df) * 0.85)
-    X_train, X_test = X.iloc[:split], X.iloc[split:]
-    y_train, y_test = y.iloc[:split], y.iloc[split:]
+    X_train, X_test = X[:split], X[split:]
+    y_train, y_test = y[:split], y[split:]
     model = Pipeline([('scaler', StandardScaler()), ('regressor', Ridge(alpha=1.0))])
     model.fit(X_train, y_train)
     preds = np.maximum(model.predict(X_test), 0)
@@ -99,10 +106,13 @@ def train_forecast_model(product_id, warehouse_id, horizon=30, series=None):
     rmse = np.sqrt(mean_squared_error(y_test, preds))
 
     # Seasonal-naive baseline: y_hat_t = y_{t-7}
-    y_naive = X_test['lag_7'].values
+    y_naive = X_test[:, lag7_idx]
     baseline_mae = float(mean_absolute_error(y_test, y_naive))
     baseline_rmse = float(np.sqrt(mean_squared_error(y_test, y_naive)))
-    improvement_pct = round(float((baseline_rmse - rmse) / max(baseline_rmse, 1e-6) * 100), 1)
+    improvement_pct = (
+        round(float((baseline_rmse - rmse) / baseline_rmse * 100), 1)
+        if baseline_rmse > 1e-6 else 0.0
+    )
 
     return model, df, {
         'mae': round(float(mae), 2),
@@ -110,7 +120,7 @@ def train_forecast_model(product_id, warehouse_id, horizon=30, series=None):
         'baseline_mae': round(baseline_mae, 2),
         'baseline_rmse': round(baseline_rmse, 2),
         'improvement_pct': improvement_pct,
-        'resid_std': float(np.std(y_test.values - preds)),
+        'resid_std': float(np.std(y_test - preds)),
         't0': t0,
         'feature_cols': FEATURE_COLS,
     }
@@ -125,19 +135,46 @@ def _forecast_from_model(model, df, metrics, product_id, warehouse_id, horizon):
     X = np.zeros((horizon, len(FEATURE_COLS)))
     for c in static.columns:
         X[:, col_idx[c]] = static[c].values.astype(float)
-    hist = list(df['demand'].astype(float).values)
+
+    # Pre-extract linear weights once to avoid 70x sklearn Pipeline validation overhead per SKU
+    if hasattr(model, 'named_steps') and 'scaler' in model.named_steps and 'regressor' in model.named_steps:
+        scaler = model.named_steps['scaler']
+        reg = model.named_steps['regressor']
+        scale = np.where(scaler.scale_ == 0, 1.0, scaler.scale_)
+        w = reg.coef_ / scale
+        b = float(reg.intercept_ - np.dot(scaler.mean_, w))
+        use_fast_dot = True
+    else:
+        use_fast_dot = False
+
+    base_hist = df['demand'].astype(float).values
+    n_base = len(base_hist)
+    buf = np.empty(n_base + horizon, dtype=float)
+    buf[:n_base] = base_hist
+
+    i_l7, i_l14, i_l21, i_l28 = col_idx['lag_7'], col_idx['lag_14'], col_idx['lag_21'], col_idx['lag_28']
+    i_r7m, i_r14m, i_r28m, i_r7s = (
+        col_idx['rolling_7_mean'], col_idx['rolling_14_mean'],
+        col_idx['rolling_28_mean'], col_idx['rolling_7_std']
+    )
+
     std = max(metrics['resid_std'], 1e-6)
     preds = np.zeros(horizon)
     for i in range(horizon):
-        for lag in (7, 14, 21, 28):
-            X[i, col_idx[f'lag_{lag}']] = hist[-lag]
-        X[i, col_idx['rolling_7_mean']] = np.mean(hist[-7:])
-        X[i, col_idx['rolling_14_mean']] = np.mean(hist[-14:])
-        X[i, col_idx['rolling_28_mean']] = np.mean(hist[-28:])
-        X[i, col_idx['rolling_7_std']] = np.std(hist[-7:], ddof=1)
-        p = max(float(model.predict(X[i:i + 1])[0]), 0.0)
+        pos = n_base + i
+        X[i, i_l7] = buf[pos - 7]
+        X[i, i_l14] = buf[pos - 14]
+        X[i, i_l21] = buf[pos - 21]
+        X[i, i_l28] = buf[pos - 28]
+        w7 = buf[pos - 7:pos]
+        X[i, i_r7m] = w7.mean()
+        X[i, i_r14m] = buf[pos - 14:pos].mean()
+        X[i, i_r28m] = buf[pos - 28:pos].mean()
+        X[i, i_r7s] = w7.std(ddof=1)
+        raw = float(np.dot(X[i], w) + b) if use_fast_dot else float(model.predict(X[i:i + 1])[0])
+        p = raw if raw > 0.0 else 0.0
         preds[i] = p
-        hist.append(p)
+        buf[pos] = p
     now = datetime.now().isoformat()
     return pd.DataFrame({
         'product_id': product_id, 'warehouse_id': warehouse_id,

@@ -3,14 +3,14 @@ import numpy as np
 import pandas as pd
 
 
-def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
+def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42, include_daily=True):
     """
     Simulate inventory using a continuous-review (s, Q) policy.
 
     Returns:
         inventory_df: Final inventory for each product and warehouse.
         po_df: Generated replenishment purchase orders.
-        daily_df: Daily inventory simulation history.
+        daily_df: Daily inventory simulation history (empty if include_daily=False).
     """
 
     rng = np.random.default_rng(seed)
@@ -57,10 +57,30 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
     if cutoff < start:
         raise ValueError("Cutoff date cannot be earlier than start date.")
 
+    calendar = pd.date_range(start, cutoff, freq="D")
+    n_days = len(calendar)
+    zero_demand = np.zeros(n_days, dtype=int)
+
+    # Pre-index demand once instead of filtering the full DataFrame per location
+    pair_demand = {}
+    if not demand.empty:
+        grouped = demand.groupby(["product_id", "warehouse_id", "date"])["demand"].sum()
+        for (pid, wid), sub in grouped.groupby(level=[0, 1]):
+            pair_demand[(pid, wid)] = sub.droplevel([0, 1])
+
     inventory_records = []
     purchase_orders = []
-    daily_records = []
+    daily_chunks = []
     po_counter = 1
+
+    # Cache Timestamp offsets for fast PO date lookup without Timedelta allocations
+    ts_cache = {}
+    def _day_ts(idx):
+        ts = ts_cache.get(idx)
+        if ts is None:
+            ts = start + pd.Timedelta(days=int(idx))
+            ts_cache[idx] = ts
+        return ts
 
     for _, pair in locations.drop_duplicates(
         ["product_id", "warehouse_id"]
@@ -73,23 +93,11 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
         lead = int(np.ceil(pair["lead_days"]))
         reliability = float(pair["reliability"])
 
-        location_demand = demand[
-            (demand["product_id"] == product) &
-            (demand["warehouse_id"] == warehouse)
-        ]
-
-        daily_demand = (
-            location_demand.groupby("date")["demand"].sum()
-        )
-
-        calendar = pd.date_range(start, cutoff, freq="D")
-        daily_demand = daily_demand.reindex(
-            calendar, fill_value=0
-        ).astype(int)
-
-        # Convert to numpy array for fast O(1) indexing in the daily loop
-        demand_arr = daily_demand.values
-        n_days = len(calendar)
+        sub_series = pair_demand.get((product, warehouse))
+        if sub_series is None:
+            demand_arr = zero_demand
+        else:
+            demand_arr = sub_series.reindex(calendar, fill_value=0).astype(int).values
 
         avg_demand = float(demand_arr.mean())
         demand_std = float(demand_arr.std(ddof=0))
@@ -108,25 +116,27 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
         lost_sales = 0
         stockout_days = 0
         open_orders = []
+        if include_daily:
+            stk_arr = np.empty(n_days, dtype=int)
+            ful_arr = np.empty(n_days, dtype=int)
+            lost_arr = np.empty(n_days, dtype=int)
 
         for day_idx in range(n_days):
-            day = calendar[day_idx]
-
             # Receive purchase orders arriving today
-            arriving = [
-                po for po in open_orders
-                if po["arrival_date"] <= day
-            ]
+            if open_orders:
+                still_open = []
+                for po in open_orders:
+                    if po["arrival_idx"] <= day_idx:
+                        stock += po["qty"]
+                        po["status"] = "Received"
+                        po["actual_arrival"] = _day_ts(day_idx)
+                    else:
+                        still_open.append(po)
+                open_orders = still_open
 
-            for po in arriving:
-                stock += po["qty"]
-                po["status"] = "Received"
-                po["actual_arrival"] = day
-                open_orders.remove(po)
-
-            # Fulfil daily demand (numpy O(1) indexing instead of Series.loc)
+            # Fulfil daily demand
             requested = int(demand_arr[day_idx])
-            fulfilled = min(stock, requested)
+            fulfilled = stock if stock < requested else requested
             lost = requested - fulfilled
 
             stock -= fulfilled
@@ -136,7 +146,7 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
                 stockout_days += 1
 
             # Inventory position includes outstanding orders
-            incoming = sum(po["qty"] for po in open_orders)
+            incoming = sum(po["qty"] for po in open_orders) if open_orders else 0
             inventory_position = stock + incoming
 
             # Place replenishment order when inventory is low
@@ -148,8 +158,8 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
                     else 0
                 )
 
-                promised = day + pd.Timedelta(days=lead)
-                arrival = promised + pd.Timedelta(days=delay)
+                promised_idx = day_idx + lead
+                arrival_idx = promised_idx + delay
 
                 po = {
                     "po_id": po_counter,
@@ -157,11 +167,11 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
                     "warehouse_id": warehouse,
                     "supplier_id": supplier,
                     "qty": reorder_qty,
-                    "order_date": day,
-                    "promised_arrival": promised,
-                    "expected_arrival": arrival,
+                    "order_date": _day_ts(day_idx),
+                    "promised_arrival": _day_ts(promised_idx),
+                    "expected_arrival": _day_ts(arrival_idx),
                     "actual_arrival": pd.NaT,
-                    "arrival_date": arrival,
+                    "arrival_idx": arrival_idx,
                     "status": "Open"
                 }
 
@@ -169,17 +179,21 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
                 purchase_orders.append(po)
                 po_counter += 1
 
-            daily_records.append({
-                "date": day,
+            if include_daily:
+                stk_arr[day_idx] = stock
+                ful_arr[day_idx] = fulfilled
+                lost_arr[day_idx] = lost
+
+        if include_daily:
+            daily_chunks.append(pd.DataFrame({
+                "date": calendar,
                 "product_id": product,
                 "warehouse_id": warehouse,
-                "stock_level": stock,
-                "demand": requested,
-                "fulfilled": fulfilled,
-                "lost_sales": lost
-            })
-
-        incoming = sum(po["qty"] for po in open_orders)
+                "stock_level": stk_arr,
+                "demand": demand_arr,
+                "fulfilled": ful_arr,
+                "lost_sales": lost_arr,
+            }))
 
         inventory_records.append({
             "product_id": product,
@@ -209,6 +223,7 @@ def simulate_inventory(demand_agg, pairs, start, cutoff, seed=42):
     else:
         po_df = po_df[po_columns]
 
-    daily_df = pd.DataFrame(daily_records)
+    daily_columns = ["date", "product_id", "warehouse_id", "stock_level", "demand", "fulfilled", "lost_sales"]
+    daily_df = pd.concat(daily_chunks, ignore_index=True) if daily_chunks else pd.DataFrame(columns=daily_columns)
 
     return inventory_df, po_df, daily_df

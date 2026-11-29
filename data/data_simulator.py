@@ -6,7 +6,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import init_db, bulk_insert
+from database.db_manager import init_db, bulk_insert, execute_write
 
 random.seed(42)
 np.random.seed(42)
@@ -121,17 +121,18 @@ def generate_orders(start_date, end_date, n=5000):
         status = random.choices(statuses, weights=status_weights)[0]
         if order_date > (datetime.now() - timedelta(days=7)):
             status = random.choices(['Processing', 'In Transit', 'Delayed'], weights=[0.5, 0.35, 0.15])[0]
+        fmt = '%Y-%m-%d %H:%M:%S'
         records.append({
             'order_id': f'ORD{i+1:06d}',
             'product_id': random.choice(PRODUCTS)['product_id'],
             'warehouse_id': random.choice(WAREHOUSES)['warehouse_id'],
             'supplier_id': supplier['supplier_id'],
             'customer_region': random.choice(REGIONS),
-            'order_date': order_date.isoformat(),
-            'expected_ship_date': exp_ship.isoformat(),
-            'actual_ship_date': act_ship.isoformat() if status not in ['Processing', 'Cancelled'] else None,
-            'expected_delivery_date': exp_del.isoformat(),
-            'actual_delivery_date': act_del.isoformat() if status == 'Delivered' else None,
+            'order_date': order_date.strftime(fmt),
+            'expected_ship_date': exp_ship.strftime(fmt),
+            'actual_ship_date': act_ship.strftime(fmt) if status not in ['Processing', 'Cancelled'] else None,
+            'expected_delivery_date': exp_del.strftime(fmt),
+            'actual_delivery_date': act_del.strftime(fmt) if status == 'Delivered' else None,
             'quantity': random.randint(10, 300),
             'status': status,
             'delay_days': delay
@@ -187,7 +188,6 @@ def generate_inventory(demand_df):
     avg_d = recent.groupby(['product_id', 'warehouse_id'])['demand'].mean().reset_index()
     for _, row in avg_d.iterrows():
         avg = row['demand']
-        product = next(p for p in PRODUCTS if p['product_id'] == row['product_id'])
         risk_factor = random.random()
         if risk_factor < 0.15:
             stock = int(avg * random.uniform(0.5, 2))
@@ -206,7 +206,7 @@ def generate_inventory(demand_df):
             'warehouse_id': row['warehouse_id'],
             'stock_level': max(0, stock),
             'reserved_stock': max(0, int(stock * random.uniform(0.05, 0.25))),
-            'last_updated': datetime.now().isoformat(),
+            'last_updated': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             'supplier_id': supplier['supplier_id'],
             'lead_time_days': float(lead_time),
             'reorder_point': reorder_point,
@@ -223,30 +223,32 @@ def run_simulation():
     end_date = datetime.now().date()
     start_date = end_date - timedelta(days=730)
     print(f'Simulating data from {start_date} to {end_date}')
+    for tbl in ('shipments', 'orders', 'demand_history', 'inventory', 'products', 'warehouses', 'suppliers'):
+        execute_write(f'DELETE FROM {tbl}', ())
     print('Inserting products...')
-    bulk_insert(pd.DataFrame(PRODUCTS), 'products', if_exists='replace')
+    bulk_insert(pd.DataFrame(PRODUCTS), 'products', if_exists='append')
     print(f'  -> {len(PRODUCTS)} products inserted')
     print('Inserting warehouses...')
-    bulk_insert(pd.DataFrame(WAREHOUSES), 'warehouses', if_exists='replace')
+    bulk_insert(pd.DataFrame(WAREHOUSES), 'warehouses', if_exists='append')
     print(f'  -> {len(WAREHOUSES)} warehouses inserted')
     print('Inserting suppliers...')
-    bulk_insert(pd.DataFrame(SUPPLIERS), 'suppliers', if_exists='replace')
+    bulk_insert(pd.DataFrame(SUPPLIERS), 'suppliers', if_exists='append')
     print(f'  -> {len(SUPPLIERS)} suppliers inserted')
     print('Generating demand history...')
     demand_df = generate_demand_history(start_date, end_date)
-    bulk_insert(demand_df, 'demand_history', if_exists='replace')
+    bulk_insert(demand_df, 'demand_history', if_exists='append')
     print(f'  -> {len(demand_df):,} demand records inserted')
     print('Generating orders...')
     orders_df = generate_orders(start_date, end_date, n=5000)
-    bulk_insert(orders_df, 'orders', if_exists='replace')
+    bulk_insert(orders_df, 'orders', if_exists='append')
     print(f'  -> {len(orders_df):,} orders inserted')
     print('Generating shipments...')
     shipments_df = generate_shipments(orders_df)
-    bulk_insert(shipments_df, 'shipments', if_exists='replace')
+    bulk_insert(shipments_df, 'shipments', if_exists='append')
     print(f'  -> {len(shipments_df):,} shipments inserted')
     print('Generating inventory levels...')
     inventory_df = generate_inventory(demand_df)
-    bulk_insert(inventory_df, 'inventory', if_exists='replace')
+    bulk_insert(inventory_df, 'inventory', if_exists='append')
     print(f'  -> {len(inventory_df):,} inventory records inserted')
     print()
     print('=== Simulation Complete! ===')

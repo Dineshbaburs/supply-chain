@@ -4,6 +4,22 @@
 
 A real-time supply chain monitoring, predictive analytics, and forecasting solution designed to reduce lead times, mitigate shipment delays, and eliminate inventory stockouts.
 
+### Project Team
+
+**Faculty Mentors**
+
+1. Dr. Manohar
+2. Dr. Jaypandian
+
+**Students**
+
+1. Vibha Venu (Regn. No: 2460471)
+2. Dinesh Babu R S (Regn. No: 2460360)
+3. Rishit Goyal (Regn. No: 2460435)
+4. Divya P R (Regn. No: 2461009)
+5. Krinitha R (Regn. No: 2460393)
+6. Alan R S (Regn. No: 2462504)
+
 ---
 
 ## 1. Compliance & Dataset Citations (Ground Rules)
@@ -209,11 +225,11 @@ To turn static datasets into a live stream (per company guidelines):
 
 ### 1. Start the Publisher (Sends messages to MQ)
 ```powershell
-# Replay order stream at 2 rows per second in a continuous loop:
-python pipeline/mq_publisher.py --dataset orders --rate 2.0 --loop
+# Replay chronological order/shipment stream events at 2 rows per second in a continuous loop:
+python pipeline/mq_publisher.py --dataset stream --rate 2.0 --loop
 
-# Replay shipment tracking stream:
-python pipeline/mq_publisher.py --dataset shipments --rate 1.0
+# Export raw CSVs from the database and replay at 1 row per second:
+python pipeline/mq_publisher.py --dataset stream --export-raw --rate 1.0
 ```
 
 ### 2. Start the Consumer (Ingests MQ messages into Db2)

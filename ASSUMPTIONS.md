@@ -33,11 +33,11 @@ The simulation (`models/inventory_sim.py`) uses a **continuous‑review
 | **Starting stock** | $s + Q$ | Buffer above the reorder point |
 
 Where:
-- $\mu$ = trailing‑90‑day mean daily demand
-- $\sigma$ = trailing‑90‑day std dev of daily demand
+- $\mu$ = full-history mean daily demand in `models/inventory_sim.py` (while `models/stockout_risk.py` uses Ridge forecasts or a trailing-90-day fallback)
+- $\sigma$ = std dev of daily demand
 - $L$ = supplier lead time in days (from Olist seller delivery history)
 
-A replenishment purchase order is placed whenever `stock_level ≤ s`.
+A replenishment purchase order is placed whenever `inventory_position (stock_level + open_orders) ≤ s`.
 
 ---
 

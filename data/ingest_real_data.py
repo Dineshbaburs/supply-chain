@@ -300,8 +300,8 @@ def generate_demand_and_inventory(hist, all_pairs, sup_df, cutoff):
     pairs['reliability'] = pairs['supplier_id'].map(sup['reliability_score']).fillna(0.8)
 
     start = pd.to_datetime(demand_agg['date']).min()
-    inv_df, po_df, _ = simulate_inventory(demand_agg, pairs, start, cutoff, seed=42)
-    inv_df['last_updated'] = (cutoff + pd.Timedelta(hours=23, minutes=59)).isoformat()
+    inv_df, po_df, _ = simulate_inventory(demand_agg, pairs, start, cutoff, seed=42, include_daily=False)
+    inv_df['last_updated'] = (cutoff + pd.Timedelta(hours=23, minutes=59)).strftime('%Y-%m-%d %H:%M:%S')
     print(f"      Simulated {len(inv_df):,} product-warehouse stock positions, {len(po_df):,} purchase orders "
           f"({int((po_df['status'] == 'Open').sum()):,} still open at cut-off).")
     fill = 1 - inv_df['lost_sales_units'].sum() / max(demand_agg['demand'].sum(), 1)

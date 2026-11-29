@@ -12,7 +12,7 @@ sys.path.insert(0, BASE_DIR)
 
 from database.db_manager import execute_query, init_db
 from pipeline.analytics import (
-    get_kpi_summary, get_shipment_status, get_demand_trends,
+    get_kpi_summary, get_shipment_status, get_shipment_analytics, get_demand_trends,
     get_lead_time_analysis, get_order_fulfillment_rate,
     get_supplier_performance, get_warehouse_utilization, get_actionable_insights,
     get_po_lead_time_summary
@@ -459,7 +459,7 @@ with st.sidebar:
 
     st.markdown(f"<hr style='border-color:rgba(128,128,128,0.2);margin:16px 0;'>", unsafe_allow_html=True)
     st.markdown(f"<div style='font-size:0.65rem;color:{IBM_GRAY_60};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:8px;'>Date Range</div>", unsafe_allow_html=True)
-    _mx = execute_query("SELECT MAX(date(order_date)) as mx, MIN(date(order_date)) as mn FROM orders")
+    _mx = execute_query("SELECT MAX(order_date) as mx, MIN(order_date) as mn FROM orders")
     end_d = pd.to_datetime(_mx["mx"].iloc[0]).date() if (not _mx.empty and _mx["mx"].iloc[0]) else datetime.now().date()
     start_d = max(pd.to_datetime(_mx["mn"].iloc[0]).date(), end_d - timedelta(days=180)) if (not _mx.empty and _mx["mn"].iloc[0]) else end_d - timedelta(days=180)
     date_start = st.date_input("From", value=start_d, label_visibility="collapsed")
@@ -585,7 +585,7 @@ with T[0]:
             fig2 = px.pie(rt, names="region", values="count", title="Orders by Region",
                          hole=0.55,
                          color_discrete_sequence=[IBM_BLUE, IBM_CYAN, IBM_TEAL, IBM_PURPLE, IBM_BLUE_LIGHT])
-            fig2.update_traces(textfont_color=IBM_WHITE)
+            fig2.update_traces(textposition="inside", insidetextorientation="auto", textfont_color=IBM_WHITE)
             st.plotly_chart(apply_ibm(fig2, 330), width='stretch')
 
     st.markdown(f"<div class='ibm-section'>WAREHOUSE UTILIZATION</div>", unsafe_allow_html=True)
@@ -615,7 +615,7 @@ with T[0]:
       <div style="flex:{del_pct};background:{IBM_GREEN};height:6px;border-radius:0;"></div>
       <div style="flex:{k.get('in_transit',0)/max(tot_cnt,1)*100};background:{IBM_BLUE};height:6px;"></div>
       <div style="flex:{k.get('delayed_orders',0)/max(tot_cnt,1)*100};background:{IBM_RED};height:6px;"></div>
-      <div style="flex:2;background:{IBM_GRAY_80};height:6px;"></div>
+      <div style="flex:2;background:rgba(128,128,128,0.2);height:6px;"></div>
     </div>
     <div style="display:flex;gap:20px;font-size:0.7rem;color:{IBM_GRAY_60};">
       <span style="color:{IBM_GREEN};"> -  Delivered {del_cnt:,}</span>
@@ -753,6 +753,8 @@ with T[1]:
                     values=rv,
                     hole=0.6,
                     marker_colors=rcolors,
+                    textposition="inside",
+                    insidetextorientation="auto",
                     textfont_color=IBM_WHITE,
                     textinfo="percent",
                     hovertemplate=(
@@ -856,14 +858,16 @@ with T[1]:
 
         # GAP FIX: Inventory Trend Chart
         st.markdown(f"<div class='ibm-section'>INVENTORY TREND — STOCK LEVELS BY CATEGORY</div>", unsafe_allow_html=True)
-        inv_trend_q = """
-            SELECT p.category, DATE(i.last_updated) as update_date,
-                   SUM(i.stock_level) as total_stock
-            FROM inventory i JOIN products p ON i.product_id=p.product_id
-            GROUP BY p.category, DATE(i.last_updated)
-            ORDER BY update_date
-        """
-        inv_trend = execute_query(inv_trend_q)
+        @st.cache_data(ttl=180)
+        def load_inv_trend():
+            inv_trend_q = """
+                SELECT p.category, SUM(i.stock_level) as total_stock
+                FROM inventory i JOIN products p ON i.product_id=p.product_id
+                GROUP BY p.category
+                ORDER BY total_stock DESC
+            """
+            return execute_query(inv_trend_q)
+        inv_trend = load_inv_trend()
         if not inv_trend.empty:
             fig_inv = px.bar(inv_trend, x="category", y="total_stock", color="category",
                             color_discrete_sequence=[IBM_BLUE, IBM_CYAN, IBM_TEAL, IBM_GREEN, IBM_PURPLE, IBM_ORANGE, IBM_YELLOW, IBM_BLUE_LIGHT],
@@ -877,8 +881,11 @@ with T[1]:
         # GAP FIX: Delay Impact Estimation
         st.markdown(f"<div class='ibm-section'>DELAY IMPACT ESTIMATION — OPERATIONAL RISK</div>", unsafe_allow_html=True)
         from models.stockout_risk import estimate_delay_impact
+        @st.cache_data(ttl=180)
+        def cached_delay_impact():
+            return estimate_delay_impact()
         try:
-            di_raw, _di_summary = estimate_delay_impact()
+            di_raw, _di_summary = cached_delay_impact()
             di_df = None
             if di_raw is not None and not di_raw.empty:
                 di_df = (di_raw.merge(prod_df[["product_id", "product_name"]], on="product_id", how="left")
@@ -925,26 +932,26 @@ with T[1]:
 #   *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *  
 with T[2]:
     @st.cache_data(ttl=120)
-    def ships(pid, wid, reg, sid, sd, ed):
-        return get_shipment_status(product_id=pid, warehouse_id=wid,
-                                  region=reg if reg!="All" else None,
-                                  supplier_id=sid, start_date=str(sd), end_date=str(ed))
-    sd_df = ships(sel_prod, sel_wh, sel_region, sel_sup, date_start, date_end)
+    def ships_analytics(pid, wid, reg, sid, sd, ed):
+        return get_shipment_analytics(product_id=pid, warehouse_id=wid,
+                                      region=reg if reg!="All" else None,
+                                      supplier_id=sid, start_date=str(sd), end_date=str(ed))
+    sa = ships_analytics(sel_prod, sel_wh, sel_region, sel_sup, date_start, date_end)
+    sk = sa["kpis"]
 
-    if not sd_df.empty:
+    if sk["total"] > 0:
         st.markdown(f"<div class='ibm-section'>SHIPMENT PERFORMANCE</div>", unsafe_allow_html=True)
         c1,c2,c3,c4,c5 = st.columns(5)
-        c1.metric("TOTAL SHIPMENTS",  len(sd_df))
-        c2.metric("DELIVERED",        len(sd_df[sd_df["status"]=="Delivered"]))
-        c3.metric("IN TRANSIT",       len(sd_df[sd_df["status"]=="In Transit"]))
-        c4.metric("DELAYED",          len(sd_df[sd_df["status"]=="Delayed"]))
-        dl = sd_df[sd_df["delay_days"]>0]["delay_days"]
-        c5.metric("AVG DELAY",        f"{dl.mean():.1f}d" if len(dl)>0 else "0d")
+        c1.metric("TOTAL SHIPMENTS",  f"{sk['total']:,}")
+        c2.metric("DELIVERED",        f"{sk['delivered']:,}")
+        c3.metric("IN TRANSIT",       f"{sk['in_transit']:,}")
+        c4.metric("DELAYED",          f"{sk['delayed']:,}")
+        c5.metric("AVG DELAY",        f"{sk['avg_delay']:.1f}d" if sk["avg_delay"] > 0 else "0d")
 
         col_l, col_r = st.columns([3,2])
         with col_l:
             st.markdown(f"<div class='ibm-section'>STATUS BY CARRIER</div>", unsafe_allow_html=True)
-            cs = sd_df.groupby(["carrier","status"]).size().reset_index(name="count")
+            cs = sa["by_carrier"]
             fig_c = px.bar(cs, x="carrier", y="count", color="status", barmode="stack",
                           color_discrete_map=STATUS_COLORS,
                           title="Shipment Status by Carrier")
@@ -953,19 +960,20 @@ with T[2]:
 
         with col_r:
             st.markdown(f"<div class='ibm-section'>DELAY DISTRIBUTION</div>", unsafe_allow_html=True)
-            if len(dl) > 0:
+            dh = sa["delay_hist"]
+            if not dh.empty:
                 fig_h = go.Figure()
-                fig_h.add_trace(go.Histogram(x=dl, nbinsx=15,
-                                            marker_color=IBM_RED,
-                                            marker_line_color=IBM_GRAY_80,
-                                            marker_line_width=0.5,
-                                            opacity=0.85, name="Delay Days"))
+                fig_h.add_trace(go.Bar(x=dh["delay_days"], y=dh["count"],
+                                       marker_color=IBM_RED,
+                                       marker_line_color="rgba(128,128,128,0.4)",
+                                       marker_line_width=0.5,
+                                       opacity=0.85, name="Delay Days"))
                 fig_h.update_layout(title="Delay Distribution (days)",
                                    xaxis_title="Delay (days)", yaxis_title="Frequency")
                 st.plotly_chart(apply_ibm(fig_h, 360), width='stretch')
 
         st.markdown(f"<div class='ibm-section'>DELAY HEATMAP — REGION vs CARRIER</div>", unsafe_allow_html=True)
-        hm = sd_df.groupby(["destination_region","carrier"])["delay_days"].mean().reset_index()
+        hm = sa["heatmap"]
         hp = hm.pivot(index="destination_region", columns="carrier", values="delay_days").fillna(0)
         fig_hm = px.imshow(hp,
                           color_continuous_scale=[[0,IBM_GREEN],[0.3,IBM_YELLOW],[0.6,IBM_ORANGE],[1,IBM_RED]],
@@ -991,7 +999,7 @@ with T[2]:
             st.plotly_chart(apply_ibm(fig_lt, 350), width='stretch')
 
         st.markdown(f"<div class='ibm-section'>DELAYED ORDERS — TOP 20</div>", unsafe_allow_html=True)
-        dtbl = sd_df[sd_df["status"]=="Delayed"].sort_values("delay_days", ascending=False).head(20)
+        dtbl = sa["top_delayed"]
         if not dtbl.empty:
             show = ["shipment_id","product_name","supplier_name","destination_region",
                    "carrier","delay_days","estimated_arrival","order_date"]
@@ -1228,7 +1236,9 @@ with T[3]:
                 store_opts = sorted(m5_meta["store_id"].unique().tolist())
                 sel_m5_store = st.selectbox("Walmart Store", store_opts, key="m5_sel_store")
             with f_col2:
-                filtered_items = m5_meta if sel_m5_cat == "All Departments" else m5_meta[m5_meta["cat_id"] == sel_m5_cat]
+                filtered_items = m5_meta[m5_meta["store_id"] == sel_m5_store]
+                if sel_m5_cat != "All Departments":
+                    filtered_items = filtered_items[filtered_items["cat_id"] == sel_m5_cat]
                 item_labels = filtered_items.apply(lambda r: f"{r['item_id']} | {r['cat_id']} ({r['dept_id']})", axis=1).tolist()
                 sel_m5_item_lbl = st.selectbox("M5 Item ID", item_labels, key="m5_sel_item")
                 sel_m5_item = sel_m5_item_lbl.split(" | ")[0] if sel_m5_item_lbl else filtered_items.iloc[0]["item_id"]
@@ -1332,9 +1342,9 @@ with T[3]:
                 if not test_part.empty:
                     split_dt = test_part["forecast_date"].max()
                     fig_m5.add_vline(
-                        x=str(split_dt), line_dash="dash", line_color=IBM_YELLOW,
+                        x=str(split_dt), line_dash="dash", line_color=IBM_ORANGE,
                         annotation_text="End of Test | 28-Day Future Horizon",
-                        annotation_font_color=IBM_YELLOW, annotation_position="top left"
+                        annotation_font_color=IBM_GRAY_60, annotation_position="top left"
                     )
 
                 item_cat = m5_series.iloc[0]["cat_id"]
@@ -1458,7 +1468,7 @@ with T[4]:
                       <div style="font-size:0.72rem;color:{IBM_GRAY_60};margin-bottom:6px;">
                         {row['country']}  |  {row['delay_rate']*100:.0f}% delay rate
                       </div>
-                      <div style="background:{IBM_GRAY_80};height:3px;border-radius:2px;">
+                      <div style="background:rgba(128,128,128,0.2);height:3px;border-radius:2px;">
                         <div style="background:{bar_color};width:{bar_w}%;height:3px;border-radius:2px;"></div>
                       </div>
                     </div>
@@ -1538,6 +1548,8 @@ with T[5]:
                 labels=tc["type"].tolist(), values=tc["count"].tolist(),
                 hole=0.55,
                 marker_colors=[type_colors.get(t, IBM_GRAY_60) for t in tc["type"]],
+                textposition="inside",
+                insidetextorientation="auto",
                 textfont_color=IBM_WHITE
             ))
             fig_tp.update_layout(legend_title_text="Type",
@@ -1605,14 +1617,10 @@ with T[5]:
 #   *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *    *  
 with T[6]:
     @st.cache_data(ttl=300)
-    def ins():
-        try:
-            r = calculate_stockout_risk()
-        except Exception:
-            r = None
-        return get_actionable_insights(stockout_df=r)
-    insights = ins()
-    k2 = get_kpi_summary()
+    def ins(stockout_cached):
+        return get_actionable_insights(stockout_df=stockout_cached if (stockout_cached is not None and not stockout_cached.empty) else None)
+    insights = ins(rdf if not rdf.empty else None)
+    k2 = kpis()
 
     # Health score
     health = min(100, max(0,
@@ -1704,7 +1712,10 @@ with T[6]:
 
     # Lead-time reduction
     st.markdown(f"<div class='ibm-section'>LEAD TIME REDUCTION OPPORTUNITIES</div>", unsafe_allow_html=True)
-    lrdf = get_po_lead_time_summary()
+    @st.cache_data(ttl=120)
+    def po_lt_summary():
+        return get_po_lead_time_summary()
+    lrdf = po_lt_summary()
     if not lrdf.empty:
         lrdf["excess"] = (lrdf["avg_lead"] - lrdf["exp_lead"]).clip(lower=0)
         fig_lr = go.Figure()
@@ -1722,7 +1733,7 @@ with T[6]:
     with st.expander("MODEL ASSUMPTIONS & METHOD (stock is simulated - see ASSUMPTIONS.md)"):
         st.markdown("""
 **Stock is simulated** (DataCo / Olist / M5 contain no inventory). Continuous-review **(s, Q)** policy per product x warehouse:
-reorder point `s = mu*L + 1.645*sigma*sqrt(L)` (~95 % service), order quantity `Q` = 21 days of demand, start stock `s+Q`,
+reorder point `s = mu*L + 1.65*sigma*sqrt(L)` (~95 % service), order quantity `Q = ceil(2 * L * mu_daily)` (2x lead-time days of demand), start stock `s+Q`,
 daily replay of demand, purchase orders arriving after the **Olist seller's** real lead time (late with probability `1 - on-time rate`).
 
 **Stockout risk** = P( forecast demand until the next replenishment lands > stock on hand ). Demand is the Ridge forecast;
@@ -1739,25 +1750,22 @@ each product x warehouse is assigned one Olist seller by a stable hash.
     st.markdown(f"<div class='ibm-section'>EXPORT REPORTS</div>", unsafe_allow_html=True)
     dc1, dc2, dc3, dc4 = st.columns(4)
     with dc1:
-        @st.cache_data(ttl=300)
-        def risk_csv():
-            try:
-                return calculate_stockout_risk().to_csv(index=False)
-            except Exception:
-                return ""
-        st.download_button("[ Download ] Stockout Risk Report", data=risk_csv(),
+        st.download_button("[ Download ] Stockout Risk Report", data=rdf.to_csv(index=False) if not rdf.empty else "",
                           file_name=f"IBM_stockout_{datetime.now():%Y%m%d}.csv",
                           mime="text/csv")
     with dc2:
-        al_dl = get_active_alerts(limit=1000)
-        if not al_dl.empty:
-            st.download_button("[ Download ] Active Alerts", data=al_dl.to_csv(index=False),
+        @st.cache_data(ttl=60)
+        def alerts_dl_csv():
+            df = get_active_alerts(limit=1000)
+            return df.to_csv(index=False) if not df.empty else ""
+        al_csv = alerts_dl_csv()
+        if al_csv:
+            st.download_button("[ Download ] Active Alerts", data=al_csv,
                               file_name=f"IBM_alerts_{datetime.now():%Y%m%d}.csv",
                               mime="text/csv")
     with dc3:
-        sup_dl = get_supplier_performance()
-        if not sup_dl.empty:
-            st.download_button("[ Download ] Supplier Scorecard", data=sup_dl.to_csv(index=False),
+        if not sp.empty:
+            st.download_button("[ Download ] Supplier Scorecard", data=sp.to_csv(index=False),
                               file_name=f"IBM_suppliers_{datetime.now():%Y%m%d}.csv",
                               mime="text/csv")
     with dc4:

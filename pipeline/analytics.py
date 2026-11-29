@@ -4,7 +4,9 @@ from datetime import datetime, timedelta
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import execute_query, execute_write, sql_date_offset, sql_days_between, sql_year_week
+from database.db_manager import (
+    execute_query, execute_write, sql_date_offset, sql_days_between, sql_year_week, sql_limit
+)
 
 def get_kpi_summary():
     """Get top-level KPIs for the dashboard header."""
@@ -79,8 +81,8 @@ def get_inventory_overview(product_id=None, warehouse_id=None, region=None, cate
     """
     return execute_query(q, params=tuple(params))
 
-def get_shipment_status(product_id=None, warehouse_id=None, region=None,
-                        supplier_id=None, start_date=None, end_date=None):
+def _shipment_filter_clause(product_id=None, warehouse_id=None, region=None,
+                            supplier_id=None, start_date=None, end_date=None):
     conditions = ["1=1"]
     params = []
     if product_id:
@@ -101,7 +103,13 @@ def get_shipment_status(product_id=None, warehouse_id=None, region=None,
     if end_date:
         conditions.append("o.order_date <= ?")
         params.append(end_date)
-    where = " AND ".join(conditions)
+    return " AND ".join(conditions), tuple(params)
+
+
+def get_shipment_status(product_id=None, warehouse_id=None, region=None,
+                        supplier_id=None, start_date=None, end_date=None, limit=500):
+    where, params = _shipment_filter_clause(product_id, warehouse_id, region, supplier_id, start_date, end_date)
+    lim_clause = sql_limit(limit) if limit else ""
     q = f"""
         SELECT s.shipment_id, s.order_id, s.carrier, s.origin_warehouse,
                s.destination_region, s.status, s.shipped_date,
@@ -115,9 +123,72 @@ def get_shipment_status(product_id=None, warehouse_id=None, region=None,
         JOIN suppliers sup ON o.supplier_id = sup.supplier_id
         WHERE {where}
         ORDER BY o.order_date DESC
-        LIMIT 500
+        {lim_clause}
     """
-    return execute_query(q, params=tuple(params))
+    return execute_query(q, params=params)
+
+
+def get_shipment_analytics(product_id=None, warehouse_id=None, region=None,
+                           supplier_id=None, start_date=None, end_date=None):
+    """Aggregate shipment KPIs, carrier/region breakdowns, delay distribution, and top-20 delays over the full filtered window."""
+    where, params = _shipment_filter_clause(product_id, warehouse_id, region, supplier_id, start_date, end_date)
+    base_from = f"""
+        FROM shipments s
+        JOIN orders o ON s.order_id = o.order_id
+        WHERE {where}
+    """
+    kpi_df = execute_query(f"""
+        SELECT COUNT(*) AS total,
+               SUM(CASE WHEN s.status = 'Delivered' THEN 1 ELSE 0 END) AS delivered,
+               SUM(CASE WHEN s.status = 'In Transit' THEN 1 ELSE 0 END) AS in_transit,
+               SUM(CASE WHEN s.status = 'Delayed' THEN 1 ELSE 0 END) AS delayed,
+               AVG(CASE WHEN s.delay_days > 0 THEN CAST(s.delay_days AS FLOAT) END) AS avg_delay
+        {base_from}
+    """, params=params)
+    row = kpi_df.iloc[0] if not kpi_df.empty else {}
+    kpis = {
+        "total": int(row.get("total") or 0),
+        "delivered": int(row.get("delivered") or 0),
+        "in_transit": int(row.get("in_transit") or 0),
+        "delayed": int(row.get("delayed") or 0),
+        "avg_delay": float(row.get("avg_delay") or 0.0),
+    }
+    by_carrier = execute_query(f"""
+        SELECT s.carrier, s.status, COUNT(*) AS count
+        {base_from}
+        GROUP BY s.carrier, s.status
+    """, params=params)
+    delay_hist = execute_query(f"""
+        SELECT s.delay_days, COUNT(*) AS count
+        {base_from} AND s.delay_days > 0
+        GROUP BY s.delay_days
+        ORDER BY s.delay_days
+    """, params=params)
+    heatmap = execute_query(f"""
+        SELECT s.destination_region, s.carrier,
+               AVG(CAST(s.delay_days AS FLOAT)) AS delay_days
+        {base_from}
+        GROUP BY s.destination_region, s.carrier
+    """, params=params)
+    top_delayed = execute_query(f"""
+        SELECT s.shipment_id, p.product_name, sup.supplier_name,
+               s.destination_region, s.carrier, s.delay_days,
+               s.estimated_arrival, o.order_date
+        FROM shipments s
+        JOIN orders o ON s.order_id = o.order_id
+        JOIN products p ON o.product_id = p.product_id
+        JOIN suppliers sup ON o.supplier_id = sup.supplier_id
+        WHERE {where} AND s.status = 'Delayed'
+        ORDER BY s.delay_days DESC, o.order_date DESC
+        {sql_limit(20)}
+    """, params=params)
+    return {
+        "kpis": kpis,
+        "by_carrier": by_carrier,
+        "delay_hist": delay_hist,
+        "heatmap": heatmap,
+        "top_delayed": top_delayed,
+    }
 
 def get_demand_trends(product_id=None, warehouse_id=None, region=None,
                       start_date=None, end_date=None, freq='W'):
@@ -181,7 +252,7 @@ def get_lead_time_analysis(supplier_id=None, region=None, start_date=None, end_d
         JOIN products p ON o.product_id = p.product_id
         WHERE {where}
         ORDER BY o.order_date DESC
-        LIMIT 1000
+        {sql_limit(1000)}
     """
     return execute_query(q, params=tuple(params))
 
@@ -240,7 +311,7 @@ def get_warehouse_utilization():
         FROM warehouses w
         LEFT JOIN inventory i ON w.warehouse_id = i.warehouse_id
         LEFT JOIN products p ON i.product_id = p.product_id
-        GROUP BY w.warehouse_id
+        GROUP BY w.warehouse_id, w.warehouse_name, w.region, w.capacity
     """
     df = execute_query(q)
     df['utilization_pct'] = (df['current_stock'] / df['capacity'].clip(lower=1) * 100).round(1)
@@ -306,10 +377,10 @@ def get_actionable_insights(stockout_df=None):
             'priority': 'HIGH'})
 
     # 3. Most delayed shipments still open or recent
-    delays = execute_query("""
+    delays = execute_query(f"""
         SELECT s.shipment_id, s.carrier, s.destination_region, s.delay_days, s.estimated_arrival
         FROM shipments s WHERE s.status = 'Delayed' AND s.shipped_date >= ?
-        ORDER BY s.delay_days DESC LIMIT 10
+        ORDER BY s.delay_days DESC {sql_limit(10)}
     """, params=(since,))
     if not delays.empty:
         insights.append({'type': 'DELAYS', 'title': f'Top {len(delays)} Most Delayed Shipments (last 90 days)',

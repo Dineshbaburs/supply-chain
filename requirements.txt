@@ -1,4 +1,4 @@
-﻿# ── Core data science ────────────────────────────────────────────────
+# ── Core data science ────────────────────────────────────────────────
 pandas>=1.5.0
 numpy>=1.23.0
 scikit-learn>=1.1.0
@@ -13,8 +13,8 @@ plotly>=5.0.0
 # ── IBM Db2 (cloud mode) ─────────────────────────────────────────────
 # Install only when DASHBOARD_MODE=cloud
 # pip install ibm_db ibm_db_sa
-ibm_db; sys_platform != "unsupported"
-ibm_db_sa; sys_platform != "unsupported"
+# ibm_db
+# ibm_db_sa
 sqlalchemy>=1.4.0
 
 # ── IBM MQ (cloud mode) ──────────────────────────────────────────────

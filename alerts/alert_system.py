@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database.db_manager import execute_query, bulk_insert, execute_write, sql_date_offset
+from database.db_manager import execute_query, bulk_insert, execute_write, sql_date_offset, sql_limit
 
 ALERT_THRESHOLDS = {
     'low_stock_days': 7,
@@ -147,7 +147,7 @@ def generate_alerts(stockout_df=None):
         JOIN products p ON d.product_id = p.product_id
         JOIN warehouses w ON d.warehouse_id = w.warehouse_id
         WHERE d.date >= {sql_date_offset("(SELECT MAX(date) FROM demand_history)", -14)}
-        GROUP BY d.product_id, d.warehouse_id
+        GROUP BY d.product_id, d.warehouse_id, p.product_name, w.warehouse_name
     """
     demand_spikes = execute_query(demand_q)
     demand_spikes = demand_spikes.dropna()
@@ -167,7 +167,7 @@ def generate_alerts(stockout_df=None):
         })
     if all_alerts:
         alerts_df = pd.DataFrame(all_alerts)
-        alerts_df['created_at'] = datetime.now().isoformat()
+        alerts_df['created_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         alerts_df['is_read'] = 0
         bulk_insert(alerts_df, 'alerts', if_exists='append')
     print(f"Generated {len(all_alerts)} alerts")
@@ -191,7 +191,7 @@ def get_active_alerts(severity=None, alert_type=None, limit=100):
         ORDER BY
             CASE severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END,
             created_at DESC
-        LIMIT {limit}
+        {sql_limit(limit)}
     """
     return execute_query(q, params=tuple(params))
 
