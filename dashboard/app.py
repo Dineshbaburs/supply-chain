@@ -1,24 +1,19 @@
 import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.express as px
-import plotly.graph_objects as go
 from datetime import datetime, timedelta
 import os, sys, time, subprocess, warnings
 warnings.filterwarnings("ignore")
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, BASE_DIR)
-
-from database.db_manager import execute_query, init_db
-from pipeline.analytics import (
-    get_kpi_summary, get_shipment_status, get_shipment_analytics, get_demand_trends,
-    get_lead_time_analysis, get_order_fulfillment_rate,
-    get_supplier_performance, get_warehouse_utilization, get_actionable_insights,
-    get_po_lead_time_summary
+#        Page Config (must run before heavy imports so browser updates immediately)
+st.set_page_config(
+    page_title="IBM Supply Chain Intelligence",
+    page_icon="https://upload.wikimedia.org/wikipedia/commons/5/51/IBM_logo.svg",
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
-from alerts.alert_system import get_active_alerts, get_alert_summary, generate_alerts
-from models.stockout_risk import calculate_stockout_risk, detect_supply_chain_bottlenecks
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 
 #        IBM Carbon Design System Palette                                                                                                                            
 IBM_BLUE        = "#0f62fe"
@@ -67,20 +62,6 @@ RISK_COLORS = {
     "MEDIUM":   IBM_YELLOW,
     "LOW":      IBM_GREEN,
 }
-
-#        Page Config                                                                                                                                                                                              
-st.set_page_config(
-    page_title="IBM Supply Chain Intelligence",
-    page_icon="https://upload.wikimedia.org/wikipedia/commons/5/51/IBM_logo.svg",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
-
-@st.cache_resource
-def initialize_database():
-    init_db()
-
-initialize_database()
 
 #        IBM Carbon CSS                                                                                                                                                                                     
 st.markdown("""
@@ -402,12 +383,34 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+
+from database.db_manager import execute_query, init_db, is_db_initialized, sql_limit
+from pipeline.analytics import (
+    get_kpi_summary, get_shipment_status, get_shipment_analytics, get_demand_trends,
+    get_lead_time_analysis, get_order_fulfillment_rate,
+    get_supplier_performance, get_warehouse_utilization, get_actionable_insights,
+    get_po_lead_time_summary
+)
+from alerts.alert_system import get_active_alerts, get_alert_summary, generate_alerts
+from models.stockout_risk import calculate_stockout_risk, detect_supply_chain_bottlenecks
+
+@st.cache_resource
+def initialize_database():
+    if not is_db_initialized():
+        init_db()
+
+initialize_database()
+
 #        DB Guard                                                                                                                                                                                                       
 @st.cache_resource
 def ensure_db():
     try:
-        r = execute_query("SELECT COUNT(*) as c FROM products")
-        return int(r["c"].iloc[0]) > 0
+        r = execute_query(f"SELECT 1 AS c FROM products {sql_limit(1)}")
+        return not r.empty
     except Exception:
         return False
 

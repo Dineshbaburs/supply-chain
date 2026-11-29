@@ -60,7 +60,10 @@ def get_engine():
         except Exception as e:
             print(f"[DB] WARNING: Db2 connection failed ({e}). Falling back to SQLite.")
     # Default: SQLite
-    engine = _ce(f"sqlite:///{DB_PATH}", connect_args={"check_same_thread": False})
+    engine = _ce(
+        f"sqlite:///{DB_PATH}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
     return engine
 
 _engine = None
@@ -324,6 +327,48 @@ def _to_db2_ddl(stmt):
     return s
 
 
+_REQUIRED_TABLES = frozenset({
+    "products", "warehouses", "suppliers", "inventory", "orders",
+    "demand_history", "shipments", "replenishment_orders",
+    "pipeline_state", "alerts", "forecasts", "m5_forecasts",
+})
+_REQUIRED_INDEXES = frozenset({
+    "idx_orders_oid", "idx_orders_pid", "idx_orders_wid", "idx_orders_sid",
+    "idx_orders_dt", "idx_orders_st", "idx_shipments_oid", "idx_shipments_delay",
+    "idx_demand_pwd", "idx_inventory_pw", "idx_po_pw", "idx_m5_item",
+})
+_REQUIRED_INVENTORY_COLUMNS = frozenset({
+    "supplier_id", "lead_time_days", "reorder_point", "reorder_qty",
+    "lost_sales_units", "stockout_days",
+})
+
+
+def is_db_initialized():
+    """Fast read-only check so dashboard startup avoids opening write transactions on ready local DBs."""
+    if is_cloud() or not os.path.exists(DB_PATH):
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
+        tables = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not _REQUIRED_TABLES.issubset(tables):
+            return False
+        indexes = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        if not _REQUIRED_INDEXES.issubset(indexes):
+            return False
+        inv_cols = {row[1] for row in conn.execute('PRAGMA table_info("inventory")')}
+        return _REQUIRED_INVENTORY_COLUMNS.issubset(inv_cols)
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def init_db():
     """Initialize all tables (SQLite executescript; Db2 text execution)."""
     try:
@@ -346,7 +391,7 @@ def init_db():
                             continue
                         raise
         else:
-            conn = sqlite3.connect(DB_PATH)
+            conn = sqlite3.connect(DB_PATH, timeout=30)
             try:
                 conn.executescript(SCHEMA_SQL)
                 inventory_columns = {
@@ -367,46 +412,54 @@ def init_db():
                         conn.execute(f'ALTER TABLE inventory ADD COLUMN "{column}" {definition}')
 
                 # Restore inventory metadata only where it can be derived from
-                # existing order, supplier, and product records.
-                conn.execute("""
-                    UPDATE inventory
-                    SET supplier_id = (
-                        SELECT o.supplier_id
-                        FROM orders o
-                        WHERE o.product_id = inventory.product_id
-                          AND o.warehouse_id = inventory.warehouse_id
-                          AND o.supplier_id IS NOT NULL
-                        GROUP BY o.supplier_id
-                        ORDER BY COUNT(*) DESC, o.supplier_id
-                        LIMIT 1
-                    )
-                    WHERE supplier_id IS NULL
-                """)
-                conn.execute("""
-                    UPDATE inventory
-                    SET lead_time_days = (
-                        SELECT s.avg_lead_days
+                # existing order, supplier, and product records using single-pass joins.
+                if conn.execute("SELECT 1 FROM inventory WHERE supplier_id IS NULL LIMIT 1").fetchone():
+                    conn.execute("""
+                        WITH ranked AS (
+                            SELECT o.product_id, o.warehouse_id, o.supplier_id,
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY o.product_id, o.warehouse_id
+                                       ORDER BY COUNT(*) DESC, o.supplier_id ASC
+                                   ) AS rn
+                            FROM orders o
+                            WHERE o.supplier_id IS NOT NULL
+                            GROUP BY o.product_id, o.warehouse_id, o.supplier_id
+                        )
+                        UPDATE inventory
+                        SET supplier_id = ranked.supplier_id
+                        FROM ranked
+                        WHERE inventory.product_id = ranked.product_id
+                          AND inventory.warehouse_id = ranked.warehouse_id
+                          AND inventory.supplier_id IS NULL
+                          AND ranked.rn = 1
+                    """)
+                if conn.execute(
+                    "SELECT 1 FROM inventory WHERE lead_time_days IS NULL AND supplier_id IS NOT NULL LIMIT 1"
+                ).fetchone():
+                    conn.execute("""
+                        UPDATE inventory
+                        SET lead_time_days = s.avg_lead_days
                         FROM suppliers s
                         WHERE s.supplier_id = inventory.supplier_id
-                    )
-                    WHERE lead_time_days IS NULL AND supplier_id IS NOT NULL
-                """)
-                conn.execute("""
-                    UPDATE inventory
-                    SET reorder_point = (
-                        SELECT p.reorder_point FROM products p
+                          AND inventory.lead_time_days IS NULL
+                          AND inventory.supplier_id IS NOT NULL
+                    """)
+                if conn.execute("SELECT 1 FROM inventory WHERE reorder_point IS NULL LIMIT 1").fetchone():
+                    conn.execute("""
+                        UPDATE inventory
+                        SET reorder_point = p.reorder_point
+                        FROM products p
                         WHERE p.product_id = inventory.product_id
-                    )
-                    WHERE reorder_point IS NULL
-                """)
-                conn.execute("""
-                    UPDATE inventory
-                    SET reorder_qty = (
-                        SELECT p.reorder_qty FROM products p
+                          AND inventory.reorder_point IS NULL
+                    """)
+                if conn.execute("SELECT 1 FROM inventory WHERE reorder_qty IS NULL LIMIT 1").fetchone():
+                    conn.execute("""
+                        UPDATE inventory
+                        SET reorder_qty = p.reorder_qty
+                        FROM products p
                         WHERE p.product_id = inventory.product_id
-                    )
-                    WHERE reorder_qty IS NULL
-                """)
+                          AND inventory.reorder_qty IS NULL
+                    """)
                 conn.commit()
             finally:
                 conn.close()
